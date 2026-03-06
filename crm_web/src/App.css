@@ -1,0 +1,211 @@
+.site-shell {
+  max-width: 1280px;
+  margin: 0 auto;
+  padding: 2.5rem 1.25rem 4rem;
+}
+
+.hero {
+  border: 1px solid var(--lp-line);
+  background: linear-gradient(140deg, rgba(240, 237, 231, 0.85), rgba(251, 250, 247, 0.95));
+  padding: 3rem;
+}
+
+.eyebrow {
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  margin: 0 0 0.75rem;
+  color: var(--lp-muted);
+  font-size: 0.72rem;
+}
+
+.hero h1 {
+  margin: 0;
+  max-width: 18ch;
+  font-family: "Times New Roman", Times, serif;
+  font-size: clamp(2rem, 4vw, 3rem);
+  line-height: 1.1;
+  color: var(--lp-charcoal);
+}
+
+.hero-copy {
+  max-width: 64ch;
+  margin-top: 1rem;
+  color: var(--lp-muted);
+}
+
+.control-panel {
+  margin-top: 1.5rem;
+  display: grid;
+  grid-template-columns: repeat(3, minmax(160px, 1fr));
+  gap: 0.75rem;
+}
+
+.control-panel label {
+  display: flex;
+  flex-direction: column;
+  gap: 0.4rem;
+  font-size: 0.82rem;
+  letter-spacing: 0.03em;
+  color: var(--lp-muted);
+}
+
+.control-panel input,
+.control-panel select {
+  height: 42px;
+  border: 1px solid var(--lp-line);
+  background: #fff;
+  padding: 0 0.75rem;
+  color: var(--lp-charcoal);
+}
+
+.content-grid {
+  margin-top: 1.5rem;
+  display: grid;
+  grid-template-columns: 2fr 1fr;
+  gap: 1rem;
+}
+
+.chat-panel,
+.insight-panel {
+  border: 1px solid var(--lp-line);
+  background-color: var(--lp-panel);
+}
+
+.chat-panel {
+  padding: 1.25rem;
+}
+
+.chat-header h2 {
+  margin: 0;
+  font-family: "Times New Roman", Times, serif;
+  font-size: 1.35rem;
+}
+
+.chat-header p {
+  margin: 0.4rem 0 0;
+  color: var(--lp-muted);
+}
+
+.chat-log {
+  margin-top: 1rem;
+  min-height: 360px;
+  max-height: 420px;
+  overflow: auto;
+  border: 1px solid var(--lp-line);
+  background: linear-gradient(180deg, #f8f6f2 0%, #f4f1eb 100%);
+  padding: 0.75rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+}
+
+.chat-bubble {
+  max-width: 85%;
+  padding: 0.75rem 0.9rem;
+  line-height: 1.45;
+  white-space: pre-wrap;
+}
+
+.chat-bubble p {
+  margin: 0;
+}
+
+.chat-bubble.is-assistant {
+  border: 1px solid #d9d4ca;
+  background: #ffffff;
+}
+
+.chat-bubble.is-user {
+  margin-left: auto;
+  background: var(--lp-charcoal);
+  color: #fff;
+}
+
+.chat-form {
+  margin-top: 1rem;
+  display: grid;
+  gap: 0.65rem;
+}
+
+.chat-form textarea {
+  min-height: 110px;
+  resize: vertical;
+  border: 1px solid var(--lp-line);
+  padding: 0.8rem;
+  font-family: inherit;
+  font-size: 0.95rem;
+  color: var(--lp-charcoal);
+}
+
+.chat-form button {
+  justify-self: end;
+  min-width: 130px;
+  border: 1px solid var(--lp-charcoal);
+  background: var(--lp-charcoal);
+  color: #fff;
+  height: 44px;
+  padding: 0 1rem;
+  letter-spacing: 0.04em;
+  cursor: pointer;
+}
+
+.chat-form button:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.error-line {
+  margin: 0.65rem 0 0;
+  color: #8f2d2d;
+}
+
+.insight-panel {
+  padding: 1.2rem;
+}
+
+.insight-panel h3 {
+  margin-top: 0;
+  font-family: "Times New Roman", Times, serif;
+}
+
+.card-copy {
+  margin-top: 0.35rem;
+  color: var(--lp-muted);
+}
+
+.meta-block {
+  margin-top: 1rem;
+  border-top: 1px solid var(--lp-line);
+  padding-top: 0.75rem;
+}
+
+.meta-block h4 {
+  margin: 0 0 0.5rem;
+  font-size: 0.95rem;
+}
+
+.meta-block pre {
+  margin: 0;
+  font-size: 0.78rem;
+  white-space: pre-wrap;
+  max-height: 160px;
+  overflow: auto;
+  background: #fff;
+  border: 1px solid var(--lp-line);
+  padding: 0.55rem;
+}
+
+.meta-block ul {
+  margin: 0;
+  padding-left: 1rem;
+  display: grid;
+  gap: 0.3rem;
+  font-size: 0.84rem;
+}
+
+@media (max-width: 920px) {
+  .control-panel,
+  .content-grid {
+    grid-template-columns: 1fr;
+  }
+}

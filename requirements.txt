@@ -1,0 +1,9 @@
+streamlit>=1.28.0
+openai>=1.0.0
+python-dotenv>=1.0.0
+fastapi>=0.104.0
+uvicorn[standard]>=0.24.0
+# Optional: for get_distinct_values and execute_read_only_query to run queries. Without it, tools return SQL for manual run.
+google-cloud-bigquery>=3.0.0
+# For XLSX export
+openpyxl>=3.0.0

@@ -1,0 +1,32 @@
+/* La Prairie inspired palette */
+:root {
+  --lp-black: #0a0a0a;
+  --lp-charcoal: #1a1a1a;
+  --lp-dark: #252525;
+  --lp-muted: #3d3d3d;
+  --lp-cream: #f5f0e8;
+  --lp-white: #ffffff;
+  --lp-gold: #c9a962;
+  --lp-gold-light: #e5d4a1;
+  --lp-champagne: #d4c4a8;
+  --lp-border: rgba(201, 169, 98, 0.25);
+  --lp-error: #b85450;
+  --lp-success: #6b8e6b;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+  background: var(--lp-black);
+  color: var(--lp-cream);
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+#root {
+  min-height: 100vh;
+}

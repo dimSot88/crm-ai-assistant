@@ -1,0 +1,13 @@
+# BigQuery credentials - do not commit
+bq-credentials.json
+tool_traces.jsonl
+*-credentials.json
+.env
+
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.eggs/
+venv/
+.venv/

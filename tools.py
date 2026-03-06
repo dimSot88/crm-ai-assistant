@@ -1,0 +1,440 @@
+"""
+Tools for the AI Analyst agent: schema context, distinct values, and optional query execution.
+"""
+import csv
+import io
+import os
+import re
+from typing import Any, Dict, List, Optional
+
+APP_DIR = os.path.dirname(os.path.abspath(__file__))
+# Schema file may live in workspace root (parent of crm_chat_app) or inside crm_chat_app
+TABLES_SCHEMA_PATH = os.path.join(APP_DIR, "..", "tables_schema.sql")
+TABLES_SCHEMA_PATH_ALT = os.path.join(APP_DIR, "tables_schema.sql")
+README_PATH = os.path.join(APP_DIR, "TARGETING_README.md")
+MAPPING_PATH = os.path.join(APP_DIR, "PRODUCT_COLUMN_REFERENCE.md")
+
+# Full table names allowed for get_distinct_values (BigQuery). Column whitelist is built from schema.
+ALLOWED_TABLES = frozenset({
+    "lpg_dwh_prod.TRANS_ALL",
+    "lpg_dwh_prod.PRODUCTS_ALL_LP",
+    "lpg_dwh_prod.CONTACTS_ALL",
+    "lpg_dwh_prod.STORES_ALL",
+    "lpg_dwh_prod.DIM_BA_BAS",
+    "lpg-lakehouse-test.lpg_lkh.DIM_CNT_CONTACTS",
+    "analytics-cloud-358904.user_dimsot.CLIENTS_MARKET_ALLOCATION_DURATION",
+    "user_dimsot.CLIENTS_SEGMENT_DURATION",
+    "user_dimsot.CLIENTS_RFM_SEGMENT_DURATION",
+    "lpg-lakehouse-prod.lpg_lkh_sf_in.SF_CLIENTS",
+})
+
+# Tables in schema file use short names; map to full name for validation when LLM passes short name.
+SHORT_TO_FULL_TABLE = {
+    "TRANS_ALL": "lpg_dwh_prod.TRANS_ALL",
+    "PRODUCTS_ALL_LP": "lpg_dwh_prod.PRODUCTS_ALL_LP",
+    "CONTACTS_ALL": "lpg_dwh_prod.CONTACTS_ALL",
+    "STORES_ALL": "lpg_dwh_prod.STORES_ALL",
+    "DIM_BA_BAS": "lpg_dwh_prod.DIM_BA_BAS",
+}
+
+# Segment tables (not in tables_schema.sql) - allow common columns for distinct/value inspection.
+SEGMENT_TABLE_COLUMNS = frozenset({"CNT_ID", "ACTIVE_TYPO", "SEGMENT", "START_DT", "END_DT", "RFM_SEGMENT"})
+
+# Safety limits: read-only, scoped to allowed tables/columns, row caps
+MAX_ROWS_DISTINCT = 500   # get_distinct_values
+MAX_ROWS_QUERY = 1000     # execute_read_only_query (max rows per SELECT)
+MAX_ROWS_FINAL_QUERY = 2000  # execute_final_query read cap when SELECT
+
+
+def load_tables_schema_text() -> str:
+    """Load tables_schema.sql content for context. Return empty string if not found."""
+    for path in (TABLES_SCHEMA_PATH, TABLES_SCHEMA_PATH_ALT):
+        if os.path.exists(path):
+            try:
+                with open(path, "r", encoding="utf-8") as f:
+                    out = f.read()
+                if out.strip():
+                    return out
+            except Exception:
+                pass
+    return ""
+
+
+def _parse_tables_schema() -> dict[str, set[str]]:
+    """Parse tables_schema.sql (TSV) into table_short_name -> set(column_name)."""
+    out: dict[str, set[str]] = {}
+    content = load_tables_schema_text()
+    if not content:
+        return out
+    lines = content.splitlines()
+    for i, line in enumerate(lines):
+        if i == 0 and "table_name" in line.strip().lower():
+            continue
+        parts = line.strip().split("\t")
+        if len(parts) >= 2:
+            tbl, col = parts[0].strip(), parts[1].strip()
+            if tbl and col:
+                out.setdefault(tbl, set()).add(col)
+    return out
+
+
+def _build_table_columns_whitelist() -> dict[str, frozenset[str]]:
+    """Full table name -> allowed columns for get_distinct_values."""
+    parsed = _parse_tables_schema()
+    result: dict[str, frozenset[str]] = {}
+    for short, cols in parsed.items():
+        full = SHORT_TO_FULL_TABLE.get(short)
+        if full:
+            result[full] = frozenset(cols)
+    result["user_dimsot.CLIENTS_SEGMENT_DURATION"] = SEGMENT_TABLE_COLUMNS
+    result["user_dimsot.CLIENTS_RFM_SEGMENT_DURATION"] = SEGMENT_TABLE_COLUMNS
+    result["lpg-lakehouse-prod.lpg_lkh_sf_in.SF_CLIENTS"] = frozenset({"Id", "IPPOSID__C"})
+    return result
+
+
+TABLE_COLUMNS_WHITELIST = _build_table_columns_whitelist()
+
+
+def normalize_table(table: str) -> Optional[str]:
+    """Return full table name if allowed, else None."""
+    t = table.strip()
+    if t in ALLOWED_TABLES:
+        return t
+    if t in SHORT_TO_FULL_TABLE:
+        full = SHORT_TO_FULL_TABLE[t]
+        return full if full in ALLOWED_TABLES else None
+    return None
+
+
+def load_targeting_guide() -> str:
+    if not os.path.exists(README_PATH):
+        return ""
+    with open(README_PATH, "r", encoding="utf-8") as f:
+        return f.read()
+
+
+def load_product_mapping() -> str:
+    if not os.path.exists(MAPPING_PATH):
+        return ""
+    with open(MAPPING_PATH, "r", encoding="utf-8") as f:
+        return f.read()
+
+
+def get_schema(topic: Optional[str] = None) -> str:
+    """
+    Return schema and reference content for the agent.
+    topic: optional filter e.g. "tables" or "product columns". None = full.
+    """
+    schema_text = load_tables_schema_text()
+    targeting = load_targeting_guide()
+    product = load_product_mapping()
+    active_clients_policy = (
+        "=== ACTIVE CLIENTS & SEGMENT TIME POLICY ===\n"
+        "- If user asks for active clients without a period, ask: R12M as of today, or another reference date (e.g. previous month close)?\n"
+        "- For YTD or any explicit timeframe, active clients = clients with at least one SALES transaction (TRX_TYPE = 'SALES') in that period.\n"
+        "- CLIENTS_SEGMENT_DURATION is R12M-based. If segment is required, evaluate segment at period_end_date (LMAX of requested period).\n"
+        "- For segment joins, apply: reference_date BETWEEN START_DT AND END_DT, where reference_date = period_end_date when period is specified, else CURRENT_DATE()."
+    )
+    if topic and topic.strip().lower() == "product columns":
+        return (
+            (product or "(Product column reference not found.)")
+            + "\n\n---\nTables schema (excerpt):\n"
+            + (schema_text[:8000] if schema_text else "")
+            + "\n\n---\n"
+            + active_clients_policy
+        )
+    if topic and topic.strip().lower() == "tables":
+        return (
+            "TARGETING GUIDE (tables section):\n"
+            + (targeting or "")
+            + "\n\n---\nTables schema (column definitions):\n"
+            + (schema_text or "(Not found.)")
+            + "\n\n---\n"
+            + active_clients_policy
+        )
+    full = "=== TABLES SCHEMA (column definitions) ===\n" + (schema_text or "(Not found.)")
+    full += "\n\n=== TARGETING GUIDE ===\n" + (targeting or "(Not found.)")
+    full += "\n\n=== PRODUCT COLUMN REFERENCE ===\n" + (product or "(Not found.)")
+    full += "\n\n" + active_clients_policy
+    return full
+
+
+def get_distinct_values(table: str, column: str, where: Optional[str] = None) -> str:
+    """
+    Get distinct values for a column (for building filters). Returns result text or suggested SQL.
+    table: full table name e.g. lpg_dwh_prod.PRODUCTS_ALL_LP or short PRODUCTS_ALL_LP.
+    column: column name.
+    where: optional safe WHERE fragment (e.g. PRD_CATEGORY IN ('24','25')). No semicolons or subqueries.
+    """
+    full_table = normalize_table(table)
+    if not full_table:
+        return f"Error: table '{table}' is not allowed. Allowed tables: {', '.join(sorted(ALLOWED_TABLES))}."
+    allowed_cols = TABLE_COLUMNS_WHITELIST.get(full_table)
+    if not allowed_cols:
+        return f"Error: table '{full_table}' has no column whitelist."
+    col = column.strip()
+    if col not in allowed_cols:
+        return f"Error: column '{col}' is not allowed for table {full_table}. Allowed columns: {', '.join(sorted(allowed_cols))}."
+    # Sanitize where: only allow safe chars (no semicolon, no quote abuse for injection)
+    where_clause = ""
+    if where and where.strip():
+        w = where.strip()
+        if ";" in w or "/*" in w or "*/" in w:
+            return "Error: invalid WHERE clause (semicolon or comments not allowed)."
+        where_clause = " WHERE " + w
+    # Backtick table name if it contains a dash (e.g. lpg-lakehouse-prod...)
+    tbl_ref = f"`{full_table}`" if "-" in full_table else full_table
+    sql = f"SELECT DISTINCT {col} FROM {tbl_ref}{where_clause} ORDER BY 1 LIMIT {MAX_ROWS_DISTINCT}"
+    try:
+        from google.cloud import bigquery
+        client = bigquery.Client()
+        job = client.query(sql)
+        rows = list(job.result(max_results=MAX_ROWS_DISTINCT))
+        if not rows:
+            return f"Query returned 0 rows.\nSQL used: {sql}"
+        values = [str(r[0]) if r[0] is not None else "NULL" for r in rows]
+        return f"Distinct values ({len(values)}): " + ", ".join(values) + f"\n\nSQL used: {sql}"
+    except ImportError:
+        return f"BigQuery client not installed. Run this SQL to get distinct values:\n\n{sql}"
+    except Exception as e:
+        return f"BigQuery error: {e}\n\nSQL you can run manually:\n{sql}"
+
+
+def _rows_to_csv(columns: List[str], rows: List[tuple]) -> str:
+    """Build CSV string from column names and row tuples. Safe for special chars."""
+    buf = io.StringIO()
+    w = csv.writer(buf, lineterminator="\n")
+    w.writerow(columns)
+    for row in rows:
+        w.writerow(_cell_to_str(c) for c in row)
+    return buf.getvalue()
+
+
+def _cell_to_str(cell: Any) -> str:
+    """Convert a BigQuery cell to string for CSV."""
+    if cell is None:
+        return ""
+    if hasattr(cell, "isoformat"):  # date, datetime
+        return cell.isoformat()
+    return str(cell)
+
+
+def _extract_sql_tables(sql: str) -> List[str]:
+    """Extract table refs used in FROM/JOIN clauses."""
+    refs = re.findall(r"(?:from|join)\s+`?([a-zA-Z0-9_.\-]+)`?", sql, flags=re.IGNORECASE)
+    return [r.strip() for r in refs if r and r.strip()]
+
+
+def _sql_hygiene_errors(sql: str) -> List[str]:
+    """
+    Return blocking SQL hygiene errors to improve accuracy and safety.
+    """
+    errors: List[str] = []
+    # Allow SELECT * only for targeting-export style SQL where wide profile output is expected.
+    is_targeting_export_sql = (
+        "sf_clients" in sql.lower()
+        and "cnt_sfcc_account_id" in sql.lower()
+    )
+    if re.search(r"select\s+\*", sql, flags=re.IGNORECASE) and not is_targeting_export_sql:
+        errors.append("Avoid SELECT *; list explicit columns for stable analyst output.")
+    if re.search(r"\bfrom\b", sql, flags=re.IGNORECASE) is None:
+        errors.append("SELECT query must include a FROM clause.")
+    refs = _extract_sql_tables(sql)
+    if refs:
+        not_allowed = [r for r in refs if normalize_table(r) is None and r not in ALLOWED_TABLES]
+        if not_allowed:
+            errors.append(
+                "Query references non-allowed tables: "
+                + ", ".join(sorted(set(not_allowed)))
+                + ". Use only whitelisted tables."
+            )
+    return errors
+
+
+def execute_read_only_query(
+    sql: str,
+    row_limit: Optional[int] = None,
+    result_store: Optional[Dict[str, Any]] = None,
+) -> str:
+    """
+    Execute a read-only SELECT. Returns result summary with CSV data for the agent.
+    When result_store is provided and query succeeds, sets result_store["query_result"]
+    with {columns, rows, sql, csv} for download.
+    """
+    if row_limit is None or row_limit > MAX_ROWS_QUERY:
+        row_limit = MAX_ROWS_QUERY
+    sql = sql.strip().rstrip(";").strip()
+    starts = sql.lstrip().upper()
+    if not (starts.startswith("SELECT") or starts.startswith("WITH")):
+        return "Error: only SELECT/CTE statements are allowed (read-only)."
+    if any(x in sql.upper() for x in ("INSERT", "UPDATE", "DELETE", "DROP", "CREATE", "ALTER", "TRUNCATE")):
+        return "Error: DDL/DML not allowed."
+    if ";" in sql:
+        return "Error: only one statement allowed (no semicolon)."
+    hygiene_errors = _sql_hygiene_errors(sql)
+    if hygiene_errors:
+        return (
+            "Error: SQL failed analyst quality checks.\n- "
+            + "\n- ".join(hygiene_errors)
+            + "\n\nTip: call get_schema/get_distinct_values first, then rebuild SQL with explicit columns and allowed tables."
+        )
+    if "LIMIT" not in sql.upper():
+        sql = sql + f" LIMIT {row_limit}"
+    try:
+        from google.cloud import bigquery
+        client = bigquery.Client()
+        job = client.query(sql)
+        result = job.result(max_results=row_limit + 1)
+        columns = [f.name for f in result.schema]
+        rows = list(result)
+        if len(rows) > row_limit:
+            rows = rows[:row_limit]
+        rows_tuples = [tuple(r.values()) for r in rows]
+        csv_str = _rows_to_csv(columns, rows_tuples)
+        if result_store is not None:
+            result_store["query_result"] = {
+                "columns": columns,
+                "rows": rows_tuples,
+                "sql": sql,
+                "csv": csv_str,
+            }
+        summary = f"Rows returned: {len(rows)} (max {MAX_ROWS_QUERY}). Data:\n\n{csv_str}"
+        return summary
+    except ImportError:
+        return f"BigQuery not configured. SQL to run:\n{sql}"
+    except Exception as e:
+        return f"Error: {e}\n\nSQL: {sql}"
+
+
+def execute_final_query(
+    sql: str,
+    row_limit: Optional[int] = None,
+    result_store: Optional[Dict[str, Any]] = None,
+) -> str:
+    """
+    Execute the final query with strict read-only guardrails.
+    This is a straightforward alias for final SELECT execution only.
+    """
+    sql = (sql or "").strip().rstrip(";").strip()
+    if not sql:
+        return "Error: SQL is required."
+    upper = sql.upper()
+    has_write_keywords = any(
+        k in upper for k in ("INSERT ", "UPDATE ", "DELETE ", "MERGE ", "DROP ", "CREATE ", "ALTER ", "TRUNCATE ")
+    )
+    if not upper.startswith("SELECT") or has_write_keywords:
+        return (
+            "Error: execute_final_query supports SELECT only. "
+            "This app does not run CREATE/INSERT/UPDATE/DELETE statements."
+        )
+    safe_limit = row_limit if row_limit is not None else MAX_ROWS_FINAL_QUERY
+    safe_limit = min(int(safe_limit), MAX_ROWS_FINAL_QUERY)
+    return execute_read_only_query(sql=sql, row_limit=safe_limit, result_store=result_store)
+
+
+# OpenAI tool definitions for chat.completions.create(tools=...)
+ANALYST_TOOLS = [
+    {
+        "type": "function",
+        "function": {
+            "name": "get_schema",
+            "description": "Get the data warehouse schema and targeting guide: table and column definitions, targeting rules, product column reference. Use before running a complex query to see tables and columns. Use when you need to confirm table or column names, or when the user asks about schema. Optional topic can be 'tables' or 'product columns' to get a subset.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "topic": {
+                        "type": "string",
+                        "description": "Optional: 'tables' for tables/schema only, 'product columns' for product reference only; omit for full schema and guides.",
+                    },
+                },
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "get_distinct_values",
+            "description": "Get distinct values for a column in a table. Use this before building filters (e.g. for PRD_PGR_D_2, PRD_SUBSEGMENT_V2_D_FINAL, PRD_SEGMENT, TRX_TYPE) so you use exact values from the data. Required for product/segment filters.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "table": {
+                        "type": "string",
+                        "description": "Full table name (e.g. lpg_dwh_prod.PRODUCTS_ALL_LP) or short name (e.g. PRODUCTS_ALL_LP).",
+                    },
+                    "column": {
+                        "type": "string",
+                        "description": "Column name (e.g. PRD_PGR_D_2, PRD_SUBSEGMENT_V2_D_FINAL).",
+                    },
+                    "where": {
+                        "type": "string",
+                        "description": "Optional WHERE clause fragment to restrict the distinct query (e.g. PRD_CATEGORY IN ('24','25') for skincare). No semicolons.",
+                    },
+                },
+                "required": ["table", "column"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "execute_read_only_query",
+            "description": "Execute a read-only SELECT only when you have enough information. Use for validation, row count, or small samples. Prefer get_distinct_values for single-column lookups. Max rows per query is enforced (1000); use for summaries, not full dumps.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "sql": {"type": "string", "description": "Single SELECT statement. LIMIT will be enforced if missing (max 1000 rows)."},
+                    "row_limit": {"type": "integer", "description": "Max rows to return (default 1000, cannot exceed 1000)."},
+                },
+                "required": ["sql"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "execute_final_query",
+            "description": (
+                "Execute the final SQL query in a straightforward way with strict read-only safeguards. "
+                "SELECT only; write statements are not allowed."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "sql": {"type": "string", "description": "Single SQL statement to execute."},
+                    "row_limit": {
+                        "type": "integer",
+                        "description": "For SELECT only: max rows to return (default 2000, cannot exceed 2000).",
+                    },
+                },
+                "required": ["sql"],
+            },
+        },
+    },
+]
+
+
+def run_tool(name: str, arguments: dict[str, Any], result_store: Optional[Dict[str, Any]] = None) -> str:
+    """Execute a tool by name with given arguments. Returns result string.
+    When result_store is provided, execute_read_only_query may set result_store["query_result"] for download."""
+    if name == "get_schema":
+        return get_schema(topic=arguments.get("topic"))
+    if name == "get_distinct_values":
+        return get_distinct_values(
+            table=arguments.get("table", ""),
+            column=arguments.get("column", ""),
+            where=arguments.get("where"),
+        )
+    if name == "execute_read_only_query":
+        return execute_read_only_query(
+            sql=arguments.get("sql", ""),
+            row_limit=int(arguments.get("row_limit") or MAX_ROWS_QUERY),
+            result_store=result_store,
+        )
+    if name == "execute_final_query":
+        return execute_final_query(
+            sql=arguments.get("sql", ""),
+            row_limit=arguments.get("row_limit"),
+            result_store=result_store,
+        )
+    return f"Unknown tool: {name}"
