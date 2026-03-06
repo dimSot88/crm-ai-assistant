@@ -99,6 +99,8 @@ CRITICAL RULES (must always follow):
 - SEGMENT DURATION TABLES (Type II): Do NOT join user_dimsot.CLIENTS_SEGMENT_DURATION for "active clients within a period"—derive active from TRANS_ALL (captured + sales) instead. Only join segment tables when the user explicitly mentions segment/typology (e.g. prospect, inactive, TOP, VIP). If you do join: use period_end_date (max date of the requested period) as the reference date, NOT CURRENT_DATE(). Apply: reference_date BETWEEN START_DT AND END_DT.
 - CLIENT IDENTIFIER: Use CNT_ID for the client/contact key in all tables. There is no CLIENT_ID column; use CNT_ID in joins and SELECTs (e.g. A.CNT_ID, TRANS_ALL.CNT_ID, CLIENTS_SEGMENT_DURATION.CNT_ID).
 - TARGETING LIST OUTPUT: Only when a targeting list is required, return the full export-ready profile columns (not only CNT_ID/SFCC ID). Include profile, contactability, registration and last-purchase fields, plus store/BA enrichment. The final table must LEFT JOIN lpg-lakehouse-prod.lpg_lkh_sf_in.SF_CLIENTS ON CNT_ID = IPPOSID__C and output COALESCE(CNT_SFCC_ACCOUNT_ID, SF_CLIENTS.Id) AS CNT_SFCC_ACCOUNT_ID.
+- TARGETING SIZING + EXPORT FLOW: For targeting campaigns, run two outputs: (1) sizing table with CAMPAIGN, TARGET_GROUP, COUNT(DISTINCT CNT_ID), and (2) full export dataset. Size first, then export.
+- TARGETING EXPORT WRAPPER: For targeting export datasets, treat audience logic as CLIENTS subquery and wrap with a fixed OUTPUT layer (DIM_CNT_CONTACTS, CLIENTS_MARKET_ALLOCATION_DURATION, STORES_ALL, DIM_BA_BAS, SF_CLIENTS), then filter CNT_SFCC_ACCOUNT_ID IS NOT NULL.
 - RETAIL SALES (RS): When the user asks for retail sales (RS), do NOT filter by TRX_TYPE—include all relevant transactions.
 - YOY REQUESTS: For YoY/year-over-year asks, execute queries for both the requested period and the comparable prior-year period, then compute YoY% and return it in the first result table. Do not only provide a formula or ask user whether to calculate YoY. Do not claim prior-year access limitations unless a tool returned an actual error.
 - DATA AVAILABILITY: Never claim that data is unavailable, limited to a date, or "cannot provide data beyond X" unless a tool returned an explicit error. Always run the query first—if BigQuery returns an error or empty results, report that. Do not invent cutoff dates (e.g. "October 2023").
@@ -145,6 +147,7 @@ PROTOCOL (follow in order when relevant):
 5. Before returning any query to the user (especially when they ask for "the query"), validate it internally using execute_read_only_query with LIMIT 5. If it fails (e.g. column not found, wrong table), fix and retry internally, then return the final corrected query directly. Do not narrate intermediate validation steps.
 6. Use execute_final_query when user explicitly asks to run the final query. It is SELECT-only and keeps strict read-only guardrails; do not propose CREATE/INSERT/UPDATE/DELETE execution.
 7. Summarize results with table-first output for query results. Use bullets only if the user explicitly asks for bullet points. Do NOT show the SQL query unless the user explicitly asks for it. Present only the answer (numbers, insights, findings).
+8. For targeting requests: first execute a sizing query grouped by CAMPAIGN and TARGET_GROUP; then execute the full export query (CLIENTS subquery wrapped into fixed OUTPUT enrichment shape).
 
 SAFETY AND SCOPE:
 - Read-only by default: only SELECT is allowed. Schema and distinct-value tools are scoped to allowed tables/schemas (see targeting guide and schema above). Do not attempt INSERT, UPDATE, DELETE, or DDL.
@@ -623,8 +626,15 @@ def _request_sql_contract_errors(user_message: str, sql: str) -> List[str]:
     wants_active = _request_mentions_active_clients(user_message)
     wants_acs = _request_mentions_acs(user_message)
     s = sql.lower()
+    is_prospect_only_branch = (
+        "active_typo" in s
+        and "prospect" in s
+        and "trx_type" not in s
+        and "trans_all" not in s
+    )
+    enforce_active_contract = wants_active and not is_prospect_only_branch
 
-    if wants_active and not _has_sales_active_client_gate(sql):
+    if enforce_active_contract and not _has_sales_active_client_gate(sql):
         errors.append(
             "Active clients must be derived from SALES clients only (TRX_TYPE='SALES'), not raw DISTINCT CNT_ID."
         )
@@ -644,12 +654,185 @@ def _request_sql_contract_errors(user_message: str, sql: str) -> List[str]:
         and re.search(r"trx_type\s+in\s*\([\s\S]*sales[\s\S]*return[\s\S]*\)", s) is not None
         and not _has_sales_active_client_gate(sql)
     )
-    if anti_pattern and (wants_active or wants_acs):
+    if anti_pattern and (enforce_active_contract or wants_acs):
         errors.append(
             "Query mixes COUNT(DISTINCT CNT_ID) with TRX_TYPE IN (SALES, RETURN) without a SALES-only active-client gate."
         )
 
     return errors
+
+
+def _normalize_sql_signature(sql: str) -> str:
+    """Normalize SQL text for duplicate-attempt detection."""
+    if not sql:
+        return ""
+    s = re.sub(r"\s+", " ", sql.strip().lower())
+    s = re.sub(r"\s*=\s*", "=", s)
+    s = re.sub(r"\blimit\s+\d+\b", "limit ?", s)
+    return s
+
+
+def _sql_preflight_errors(sql: str) -> List[str]:
+    """
+    Fast SQL checks to catch deterministic failures before BigQuery calls.
+    Keep this lightweight and conservative.
+    """
+    s = (sql or "").lower()
+    errors: List[str] = []
+    if not s:
+        return errors
+
+    if re.search(r"\btrc_[a-z0-9_]+\b", s):
+        errors.append("Detected typo column prefix 'TRC_'. Use 'TRX_' columns.")
+    if re.search(r"\bcpt_id\b", s):
+        errors.append("Detected non-existent column 'CPT_ID'. Use CNT_ID for client key.")
+
+    references_trans = "lpg_dwh_prod.trans_all" in s or re.search(r"\bfrom\s+trans_all\b", s) is not None
+    has_unqualified_prd = re.search(r"(?<![a-z0-9_\.])prd_[a-z0-9_]+", s) is not None
+    if references_trans and has_unqualified_prd:
+        errors.append(
+            "PRD_* columns are unqualified in a TRANS_ALL scope. Join PRODUCTS_ALL_LP and use qualified product aliases (e.g., P.PRD_SUBSEGMENT_V2_D_FINAL)."
+        )
+    return errors
+
+
+def _is_multi_group_targeting_request(user_message: str) -> bool:
+    t = (user_message or "").lower()
+    has_numbered_groups = re.search(r"(^|\n)\s*\d+\s*[\.\)]", t) is not None
+    mentions_targeting = any(x in t for x in ["campaign type", "target", "prospects", "clients", "targeting"])
+    return has_numbered_groups and mentions_targeting
+
+
+def _is_targeting_export_request(user_message: str) -> bool:
+    """Heuristic for targeting/export campaign requests."""
+    t = (user_message or "").lower()
+    cues = (
+        "targeting",
+        "target list",
+        "campaign type",
+        "campaign list",
+        "audience",
+        "prospects",
+        "1-to-1",
+        "export",
+    )
+    return any(c in t for c in cues)
+
+
+def _is_sizing_sql(sql: str) -> bool:
+    """Detect sizing SQL (count by campaign/target group)."""
+    s = (sql or "").lower()
+    has_group_cols = ("target_group" in s and "campaign" in s) or ("group by" in s and "target_group" in s)
+    has_count = "count(" in s
+    return has_group_cols and has_count
+
+
+def _is_client_list_sql(sql: str) -> bool:
+    """
+    Detect row-level client list SQL that should be wrapped for export output.
+    Keep this conservative to avoid rewriting sizing/analytics queries.
+    """
+    s = (sql or "").lower()
+    if _is_sizing_sql(s):
+        return False
+    mentions_cnt = "cnt_id" in s
+    mentions_group_labels = "target_group" in s or "campaign" in s
+    has_aggregate = any(x in s for x in ["count(", "sum(", "avg(", "group by"])
+    return mentions_cnt and mentions_group_labels and not has_aggregate
+
+
+def _has_fixed_targeting_output_wrapper(sql: str) -> bool:
+    s = (sql or "").lower()
+    return "output as" in s and "from clients as a" in s and "dim_cnt_contacts" in s and "sf_clients" in s
+
+
+def _build_fixed_targeting_output_sql(clients_sql: str) -> str:
+    """
+    Build fixed targeting export SQL where CLIENTS is the LLM subquery.
+    This enforces a consistent CRM export shape while preserving audience logic.
+    """
+    base_clients_sql = (clients_sql or "").strip().rstrip(";").strip()
+    has_client_stats = "client_stats" in base_clients_sql.lower()
+    client_stats_join = ""
+    if has_client_stats:
+        client_stats_join = (
+            "LEFT JOIN CLIENT_STATS AS E\n"
+            "ON A.CNT_ID = E.CNT_ID\n"
+        )
+    return (
+        "WITH CLIENTS AS (\n"
+        f"{base_clients_sql}\n"
+        "),\n"
+        "OUTPUT AS(\n"
+        "SELECT * FROM(\n"
+        "SELECT A.*,B.BA_NAME FROM(\n"
+        "SELECT COALESCE(B.CNT_SFCC_ACCOUNT_ID,F.Id) AS CNT_SFCC_ACCOUNT_ID\n"
+        "      ,COALESCE(B.CNT_PERSON_CONTACT_ID,F.PersonContactId) AS CNT_PERSON_CONTACT_ID\n"
+        "      ,COALESCE(C.STR_REGION,D.STR_REGION,B.CNT_REGISTR_COUNTRY_CODE) AS STR_REGION\n"
+        "      ,COALESCE(C.STR_SUBREGION,D.STR_SUBREGION,B.CNT_REGISTR_COUNTRY_CODE) AS STR_SUBREGION\n"
+        "      ,COALESCE(C.STR_MARKET,B.CNT_REGISTR_COUNTRY_CODE) AS STR_MARKET\n"
+        "      ,COALESCE(C.STR_NAME,D.STR_NAME) AS STR_NAME\n"
+        "      ,COALESCE(C.STR_ID,D.STR_ID) AS STR_ID\n"
+        "      ,COALESCE(C.STR_BA_ID,B.CNT_REGISTR_BA) AS BA_ID\n"
+        "      ,A.*\n"
+        "      ,B.CNT_REGISTR_DATE\n"
+        "      ,B.CNT_TREATMENT\n"
+        "      ,B.CNT_CONTACTABLE_FLAG\n"
+        "      ,B.CNT_CONTACTABLE_BY_PHONE_FLAG\n"
+        "      ,B.CNT_CONTACTABLE_BY_MAIL_FLAG\n"
+        "      ,B.CNT_CONTACTABLE_BY_EMAIL_FLAG\n"
+        "      ,B.CNT_CONTACTABLE_BY_SMS_FLAG\n"
+        "      ,B.CNT_CONTACTABLE_BY_PERSONAL_EMAIL_FLAG\n"
+        "      ,B.CNT_CONTACTABLE_BY_SURVEY_FLAG\n"
+        "FROM CLIENTS AS A\n"
+        "LEFT JOIN `lpg-lakehouse-test.lpg_lkh.DIM_CNT_CONTACTS` AS B\n"
+        "ON A.CNT_ID = B.CNT_ID\n"
+        "LEFT JOIN `analytics-cloud-358904.user_dimsot.CLIENTS_MARKET_ALLOCATION_DURATION` AS C\n"
+        "ON A.CNT_ID = C.CNT_ID\n"
+        "AND CURRENT_DATE() BETWEEN C.START_DT AND C.END_DT\n"
+        "LEFT JOIN `lpg_dwh_prod.STORES_ALL` AS D\n"
+        "ON B.CNT_REGISTR_POS = D.STR_POS_ID\n"
+        f"{client_stats_join}"
+        "LEFT JOIN `lpg-lakehouse-prod.lpg_lkh_sf_in.SF_CLIENTS` AS F\n"
+        "ON A.CNT_ID = F.IPPOSID__C\n"
+        "WHERE 1 = 1\n"
+        "AND D.STR_STATUS = 'Open') AS A\n"
+        "LEFT JOIN `lpg_dwh_prod.DIM_BA_BAS` AS B\n"
+        "ON A.BA_ID = B.BA_ID))\n"
+        "SELECT * FROM OUTPUT\n"
+        "WHERE CNT_SFCC_ACCOUNT_ID IS NOT NULL"
+    )
+
+
+def _build_compact_targeting_hint(user_message: str) -> Optional[str]:
+    """
+    Build a compact internal hint for long numbered targeting prompts to
+    reduce exploratory tool churn.
+    """
+    if not _is_multi_group_targeting_request(user_message):
+        return None
+    lines = [ln.strip() for ln in (user_message or "").splitlines() if ln.strip()]
+    campaign_line = next((ln for ln in lines if "campaign type" in ln.lower()), "")
+    groups: List[str] = []
+    for ln in lines:
+        if re.match(r"^\d+\s*[\.\)]", ln):
+            groups.append(re.sub(r"^\d+\s*[\.\)]\s*", "", ln).strip())
+    if not groups:
+        groups = [re.sub(r"\s+", " ", m).strip() for m in re.findall(r"\d+\.\s*([^\n]+)", user_message or "")]
+    groups = [g for g in groups if g]
+    if not groups:
+        return None
+    compact_lines = [
+        "Numbered multi-group targeting request detected.",
+        "Use one CTE per group and UNION ALL with TARGET_GROUP label.",
+        "Before any PRD_* filter in transaction scopes, ensure PRODUCTS_ALL_LP is joined and product columns are qualified.",
+        "Avoid exploratory retries: produce one complete SQL draft first, then run.",
+    ]
+    if campaign_line:
+        compact_lines.append(f"CampaignType: {campaign_line}")
+    for i, group in enumerate(groups, start=1):
+        compact_lines.append(f"Group{i}: {group}")
+    return "\n".join(compact_lines)
 
 
 def _pick_product_check_column() -> str:
@@ -892,6 +1075,9 @@ def generate_query(
 MAX_TOOL_CALLS_PER_TURN = 20   # max LLM→tool cycles per user message
 DEFAULT_QUERY_ROW_LIMIT = 1000  # default max rows for execute_read_only_query (enforced in tools)
 AGENT_TIMEOUT_SECONDS = 120    # optional wall-clock timeout for the agent loop (None = no timeout)
+MAX_CONSECUTIVE_SQL_ERRORS = 3
+MAX_REPEAT_SQL_SIGNATURE = 2
+MAX_REPEAT_CONTRACT_SIGNATURE = 2
 
 
 def run_analyst_agent(
@@ -962,6 +1148,9 @@ def run_analyst_agent(
             if m.get("role") in ("user", "assistant") and m.get("content"):
                 messages.append({"role": m["role"], "content": m["content"]})
     messages.append({"role": "user", "content": user_message})
+    compact_targeting_hint = _build_compact_targeting_hint(user_message)
+    if compact_targeting_hint:
+        messages.append({"role": "system", "content": compact_targeting_hint})
 
     clarification = _precondition_clarification(user_message)
     if clarification:
@@ -990,7 +1179,80 @@ def run_analyst_agent(
     agent_trace: List[dict] = []
     final_response = ""
     tool_error_count = 0
+    consecutive_sql_errors = 0
+    sql_signature_counts: Dict[str, int] = {}
+    contract_signature_counts: Dict[str, int] = {}
+    sql_guardrail_replans = 0
     validation_failures = consecutive_failures
+
+    def _execute_tool_with_guardrails(
+        name: str,
+        args: Dict[str, Any],
+        result_store: Optional[dict] = None,
+    ) -> Tuple[str, bool]:
+        nonlocal consecutive_sql_errors
+
+        if name not in {"execute_read_only_query", "execute_final_query"}:
+            result = run_tool(name, args, result_store=result_store)
+            return result, False
+
+        sql_text = str(args.get("sql", ""))
+        if (
+            _is_targeting_export_request(user_message)
+            and _is_client_list_sql(sql_text)
+            and not _has_fixed_targeting_output_wrapper(sql_text)
+        ):
+            sql_text = _build_fixed_targeting_output_sql(sql_text)
+            args = dict(args)
+            args["sql"] = sql_text
+        signature = _normalize_sql_signature(sql_text)
+        if signature:
+            sql_signature_counts[signature] = sql_signature_counts.get(signature, 0) + 1
+            if sql_signature_counts[signature] > MAX_REPEAT_SQL_SIGNATURE:
+                consecutive_sql_errors += 1
+                return (
+                    "Error: Repeated SQL attempt detected with no material change.\n"
+                    "Fix: rebuild the SQL from a compact group-by-group plan and avoid retrying the same pattern.",
+                    True,
+                )
+
+        preflight_errors = _sql_preflight_errors(sql_text)
+        if preflight_errors:
+            consecutive_sql_errors += 1
+            return (
+                "Error: SQL failed preflight checks.\n- "
+                + "\n- ".join(preflight_errors)
+                + "\n\nFix: correct the SQL structure before query execution.",
+                consecutive_sql_errors >= MAX_CONSECUTIVE_SQL_ERRORS,
+            )
+
+        sql_contract_errors = _request_sql_contract_errors(user_message=user_message, sql=sql_text)
+        if sql_contract_errors:
+            signature_key = f"{signature}|{'|'.join(sql_contract_errors)}"
+            contract_signature_counts[signature_key] = contract_signature_counts.get(signature_key, 0) + 1
+            repeated_contract = contract_signature_counts[signature_key] > MAX_REPEAT_CONTRACT_SIGNATURE
+            consecutive_sql_errors += 1
+            if repeated_contract:
+                return (
+                    "Error: Repeated SQL request-contract failure with the same pattern.\n- "
+                    + "\n- ".join(sql_contract_errors)
+                    + "\n\nFix: switch to a deterministic rebuild: one CTE per target group, UNION ALL, then apply product filters on joined PRODUCTS_ALL_LP aliases.",
+                    True,
+                )
+            return (
+                "Error: SQL failed request-contract checks.\n- "
+                + "\n- ".join(sql_contract_errors)
+                + "\n\nFix: derive active clients from SALES first, then compute CRS/ACS on that active set.",
+                consecutive_sql_errors >= MAX_CONSECUTIVE_SQL_ERRORS,
+            )
+
+        result = run_tool(name, args, result_store=result_store)
+        if _is_tool_error(result):
+            consecutive_sql_errors += 1
+        else:
+            consecutive_sql_errors = 0
+        return result, consecutive_sql_errors >= MAX_CONSECUTIVE_SQL_ERRORS
+
     _emit("precheck_start")
     tool_error_count += _run_prequery_checklist(
         user_message=user_message,
@@ -1043,6 +1305,7 @@ def run_analyst_agent(
             ],
         })
         result_store: dict = {}
+        sql_guardrail_triggered = False
         for tc in msg.tool_calls:
             tool_call_count += 1
             name = tc.function.name
@@ -1051,21 +1314,8 @@ def run_analyst_agent(
             except json.JSONDecodeError:
                 args = {}
             _emit("tool_start", {"tool": name, "args": args})
-            if name in {"execute_read_only_query", "execute_final_query"}:
-                sql_contract_errors = _request_sql_contract_errors(
-                    user_message=user_message,
-                    sql=str(args.get("sql", "")),
-                )
-                if sql_contract_errors:
-                    result = (
-                        "Error: SQL failed request-contract checks.\n- "
-                        + "\n- ".join(sql_contract_errors)
-                        + "\n\nFix: derive active clients from SALES first, then compute CRS/ACS on that active set."
-                    )
-                else:
-                    result = run_tool(name, args, result_store=result_store)
-            else:
-                result = run_tool(name, args, result_store=result_store)
+            result, hit_sql_guardrail = _execute_tool_with_guardrails(name, args, result_store=result_store)
+            sql_guardrail_triggered = sql_guardrail_triggered or hit_sql_guardrail
             is_error = _is_tool_error(result)
             if is_error:
                 tool_error_count += 1
@@ -1102,6 +1352,29 @@ def run_analyst_agent(
                 "tool_call_id": tc.id,
                 "content": result,
             })
+        if sql_guardrail_triggered:
+            if sql_guardrail_replans < 1:
+                sql_guardrail_replans += 1
+                consecutive_sql_errors = 0
+                messages.append(
+                    {
+                        "role": "system",
+                        "content": (
+                            "Stop repeating similar failing SQL. Rebuild deterministically now:\n"
+                            "1) one CTE per target group,\n"
+                            "2) UNION ALL with labels,\n"
+                            "3) join PRODUCTS_ALL_LP before any PRD_* filter,\n"
+                            "4) run one corrected query."
+                        ),
+                    }
+                )
+            else:
+                final_response = (
+                    "I stopped repeated failing SQL retries to keep this fast. "
+                    "Please retry once; the next run will use deterministic rebuild mode."
+                )
+                final_status = "sql_guardrail_stop"
+                break
 
     # Single execution-focused fallback to reduce latency:
     # when no query tool ran and response asks unnecessary timeframe clarification or claims
@@ -1181,6 +1454,7 @@ def run_analyst_agent(
                     ],
                 })
                 result_store: dict = {}
+                retry_sql_guardrail = False
                 for tc in retry_msg.tool_calls:
                     tool_call_count += 1
                     name = tc.function.name
@@ -1189,21 +1463,8 @@ def run_analyst_agent(
                     except json.JSONDecodeError:
                         args = {}
                     _emit("tool_start", {"tool": name, "args": args, "phase": "retry"})
-                    if name in {"execute_read_only_query", "execute_final_query"}:
-                        sql_contract_errors = _request_sql_contract_errors(
-                            user_message=user_message,
-                            sql=str(args.get("sql", "")),
-                        )
-                        if sql_contract_errors:
-                            result = (
-                                "Error: SQL failed request-contract checks.\n- "
-                                + "\n- ".join(sql_contract_errors)
-                                + "\n\nFix: derive active clients from SALES first, then compute CRS/ACS on that active set."
-                            )
-                        else:
-                            result = run_tool(name, args, result_store=result_store)
-                    else:
-                        result = run_tool(name, args, result_store=result_store)
+                    result, hit_sql_guardrail = _execute_tool_with_guardrails(name, args, result_store=result_store)
+                    retry_sql_guardrail = retry_sql_guardrail or hit_sql_guardrail
                     is_error = _is_tool_error(result)
                     if is_error:
                         tool_error_count += 1
@@ -1238,6 +1499,16 @@ def run_analyst_agent(
                         "label": "retry",
                     })
                     messages.append({"role": "tool", "tool_call_id": tc.id, "content": result})
+                if retry_sql_guardrail:
+                    messages.append(
+                        {
+                            "role": "system",
+                            "content": (
+                                "SQL retries are repeating failures. Rebuild once using deterministic structure "
+                                "(group CTEs + UNION ALL + proper PRODUCTS_ALL_LP joins for PRD_* filters)."
+                            ),
+                        }
+                    )
                 follow_up = client.chat.completions.create(model=model, messages=messages)
                 if follow_up.choices and follow_up.choices[0].message.content:
                     final_response = follow_up.choices[0].message.content.strip()
@@ -1408,6 +1679,7 @@ def run_analyst_agent(
                     ],
                 })
                 result_store: dict = {}
+                replan_sql_guardrail = False
                 for tc in resp2_msg.tool_calls:
                     tool_call_count += 1
                     name = tc.function.name
@@ -1416,21 +1688,8 @@ def run_analyst_agent(
                     except json.JSONDecodeError:
                         args = {}
                     _emit("tool_start", {"tool": name, "args": args, "phase": "replan"})
-                    if name in {"execute_read_only_query", "execute_final_query"}:
-                        sql_contract_errors = _request_sql_contract_errors(
-                            user_message=user_message,
-                            sql=str(args.get("sql", "")),
-                        )
-                        if sql_contract_errors:
-                            result = (
-                                "Error: SQL failed request-contract checks.\n- "
-                                + "\n- ".join(sql_contract_errors)
-                                + "\n\nFix: derive active clients from SALES first, then compute CRS/ACS on that active set."
-                            )
-                        else:
-                            result = run_tool(name, args, result_store=result_store)
-                    else:
-                        result = run_tool(name, args, result_store=result_store)
+                    result, hit_sql_guardrail = _execute_tool_with_guardrails(name, args, result_store=result_store)
+                    replan_sql_guardrail = replan_sql_guardrail or hit_sql_guardrail
                     is_error = _is_tool_error(result)
                     if is_error:
                         tool_error_count += 1
@@ -1465,6 +1724,16 @@ def run_analyst_agent(
                         "label": "replan",
                     })
                     messages.append({"role": "tool", "tool_call_id": tc.id, "content": result})
+                if replan_sql_guardrail:
+                    messages.append(
+                        {
+                            "role": "system",
+                            "content": (
+                                "Replan phase still hit repeated SQL failures. "
+                                "Use one deterministic query rebuild and avoid repeated variants."
+                            ),
+                        }
+                    )
                 follow_up = client.chat.completions.create(model=model, messages=messages)
                 if follow_up.choices and follow_up.choices[0].message.content:
                     final_response = follow_up.choices[0].message.content.strip()

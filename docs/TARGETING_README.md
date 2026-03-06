@@ -216,3 +216,37 @@ When translating questions into queries or asking follow-ups:
 5. **Vague requests:** Ask follow-up questions (e.g. “Do you mean active clients only?”, “Which product group: White Caviar, Skin Caviar, or both?”) and then apply this README to build the SQL.
 
 Use this README when implementing the Streamlit chatbot so that question → SQL and follow-up questions stay consistent with existing targeting logic and tables.
+
+---
+
+## 10. Simple prompt template for multi-group targeting
+
+Use this compact structure for faster and more accurate builds when requests include multiple target groups.
+
+Template:
+
+```text
+Campaign type: <1-to-1 / 1-to-many / ...>
+
+Target groups:
+1) <group definition with timeframe>
+2) <group definition with timeframe and exclusions>
+3) <group definition with timeframe and exclusions>
+
+Contactability:
+- include clients contactable via <phone/messaging/personal email>
+
+Output:
+- return one unified audience list
+```
+
+Implementation notes:
+
+- Build one CTE per group, then `UNION ALL` with a `TARGET_GROUP` label.
+- Apply product filters only with correct column mapping:
+  - collection/pillar -> `PRD_PGR_D_2`
+  - luxury/service class -> `PRD_PGR_LUXURY`
+  - subcategory -> `PRD_SUBSEGMENT_V2_D_FINAL`
+- In any transaction scope that uses `PRD_*` columns, ensure `PRODUCTS_ALL_LP` is joined and product columns are qualified by alias.
+- For "Service Collection and/or Complexion", use:
+  - `PRD_PGR_LUXURY = 'Service Collection' OR PRD_PGR_D_2 = 'Complexion'`

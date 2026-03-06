@@ -62,6 +62,19 @@ def _is_targeting_request(text: str) -> bool:
     return any(c in t for c in cues)
 
 
+def _is_targeting_sizing_result(columns) -> bool:
+    cols = [str(c).strip().lower() for c in (columns or [])]
+    has_group = "target_group" in cols
+    has_campaign = "campaign" in cols
+    has_count_like = any("count" in c or c in {"size", "sizing", "clients"} for c in cols)
+    return has_group and has_campaign and has_count_like
+
+
+def _is_targeting_export_result(columns) -> bool:
+    cols = [str(c).strip().lower() for c in (columns or [])]
+    return "cnt_sfcc_account_id" in cols and "cnt_person_contact_id" in cols
+
+
 def _is_tool_error_summary(summary: str) -> bool:
     s = (summary or "").lower().strip()
     return (
@@ -85,6 +98,10 @@ def main():
         ]
     if "last_query_result" not in st.session_state:
         st.session_state.last_query_result = None
+    if "last_targeting_sizing_result" not in st.session_state:
+        st.session_state.last_targeting_sizing_result = None
+    if "last_targeting_export_result" not in st.session_state:
+        st.session_state.last_targeting_export_result = None
     if "agent_memory" not in st.session_state:
         st.session_state.agent_memory = {}
     if "last_benchmark" not in st.session_state:
@@ -147,15 +164,22 @@ def main():
             with st.chat_message("assistant"):
                 try:
                     st.session_state.last_query_result = None
+                    st.session_state.last_targeting_sizing_result = None
+                    st.session_state.last_targeting_export_result = None
                     st.session_state.last_benchmark = None
 
                     def on_query_result(columns, rows, sql, csv_data):
-                        st.session_state.last_query_result = {
+                        result_payload = {
                             "columns": columns,
                             "rows": rows,
                             "sql": sql,
                             "csv": csv_data,
                         }
+                        if _is_targeting_sizing_result(columns):
+                            st.session_state.last_targeting_sizing_result = result_payload
+                        elif _is_targeting_export_result(columns):
+                            st.session_state.last_targeting_export_result = result_payload
+                        st.session_state.last_query_result = result_payload
 
                     show_sql = _is_targeting_request(prompt)
                     with st.status("Agent workflow in progress...", expanded=True) as status:
@@ -190,42 +214,87 @@ def main():
                     if show_sql and extracted_sql and "```" not in response:
                         with st.expander("SQL (targeting only)"):
                             st.code(extracted_sql, language="sql")
+                    targeting_sizing = st.session_state.last_targeting_sizing_result
+                    targeting_export = st.session_state.last_targeting_export_result
                     qr = st.session_state.last_query_result
                     run_status = (st.session_state.last_benchmark or {}).get("status")
-                    if qr and run_status not in {"handoff", "timeout", "clarification_required"}:
-                        st.caption("Result table")
-                        rows = qr.get("rows") or []
-                        cols = qr.get("columns") or []
-                        if rows and cols:
-                            table_rows = [
-                                {cols[i]: row[i] for i in range(min(len(cols), len(row)))}
-                                for row in rows
-                            ]
-                            st.dataframe(table_rows, use_container_width=True)
-                        else:
-                            st.info("Query returned no rows.")
-                        if show_sql and qr.get("sql"):
-                            with st.expander("Executed SQL (targeting only)"):
-                                st.code(qr["sql"], language="sql")
-                        col1, col2 = st.columns(2)
-                        with col1:
-                            st.download_button(
-                                "Download CSV",
-                                data=qr["csv"],
-                                file_name="query_result.csv",
-                                mime="text/csv",
-                                key="download_csv",
-                            )
-                        with col2:
-                            xlsx_bytes = _build_xlsx(qr["columns"], qr["rows"])
-                            if xlsx_bytes:
+                    if run_status not in {"handoff", "timeout", "clarification_required"}:
+                        if show_sql:
+                            if targeting_sizing:
+                                st.caption("Target sizing (count by campaign and group)")
+                                s_rows = targeting_sizing.get("rows") or []
+                                s_cols = targeting_sizing.get("columns") or []
+                                if s_rows and s_cols:
+                                    sizing_rows = [
+                                        {s_cols[i]: row[i] for i in range(min(len(s_cols), len(row)))}
+                                        for row in s_rows
+                                    ]
+                                    st.dataframe(sizing_rows, use_container_width=True)
+                                else:
+                                    st.info("No sizing rows returned.")
+                            if targeting_export:
+                                st.caption("Full targeting export dataset")
+                                st.info("Full dataset output is available as CSV download only.")
+                                if show_sql and targeting_export.get("sql"):
+                                    with st.expander("Executed SQL (targeting only)"):
+                                        st.code(targeting_export["sql"], language="sql")
                                 st.download_button(
-                                    "Download XLSX",
-                                    data=xlsx_bytes,
-                                    file_name="query_result.xlsx",
-                                    mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-                                    key="download_xlsx",
+                                    "Download CSV",
+                                    data=targeting_export["csv"],
+                                    file_name="targeting_output.csv",
+                                    mime="text/csv",
+                                    key="download_targeting_csv",
                                 )
+                            elif qr:
+                                st.caption("Result table")
+                                rows = qr.get("rows") or []
+                                cols = qr.get("columns") or []
+                                if rows and cols:
+                                    table_rows = [
+                                        {cols[i]: row[i] for i in range(min(len(cols), len(row)))}
+                                        for row in rows
+                                    ]
+                                    st.dataframe(table_rows, use_container_width=True)
+                                else:
+                                    st.info("Query returned no rows.")
+                                st.download_button(
+                                    "Download CSV",
+                                    data=qr["csv"],
+                                    file_name="query_result.csv",
+                                    mime="text/csv",
+                                    key="download_csv_targeting_fallback",
+                                )
+                        elif qr:
+                            st.caption("Result table")
+                            rows = qr.get("rows") or []
+                            cols = qr.get("columns") or []
+                            if rows and cols:
+                                table_rows = [
+                                    {cols[i]: row[i] for i in range(min(len(cols), len(row)))}
+                                    for row in rows
+                                ]
+                                st.dataframe(table_rows, use_container_width=True)
+                            else:
+                                st.info("Query returned no rows.")
+                            col1, col2 = st.columns(2)
+                            with col1:
+                                st.download_button(
+                                    "Download CSV",
+                                    data=qr["csv"],
+                                    file_name="query_result.csv",
+                                    mime="text/csv",
+                                    key="download_csv",
+                                )
+                            with col2:
+                                xlsx_bytes = _build_xlsx(qr["columns"], qr["rows"])
+                                if xlsx_bytes:
+                                    st.download_button(
+                                        "Download XLSX",
+                                        data=xlsx_bytes,
+                                        file_name="query_result.xlsx",
+                                        mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                                        key="download_xlsx",
+                                    )
                     st.session_state.messages.append({"role": "assistant", "content": response})
                 except Exception as e:
                     st.error(f"Error: {e}")
