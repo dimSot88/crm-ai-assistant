@@ -154,7 +154,7 @@ Use for: Luxury Collection, Service Collection, Entry, etc.
 | Service Collection |
 | Luxury Collection |
 
-**Note:** "Service Collection" as a **value** exists here. For **target list** logic we still use the exclusion rule (non-Luxury, non-Complexion), not `PRD_PGR_LUXURY = 'Service Collection'` in the targeting guide.
+**Note:** "Service Collection" as a **value** exists here and is the canonical filter for Service Collection requests: `PRD_PGR_LUXURY = 'Service Collection'`. If the request is "Service Collection and/or Complexion", use `PRD_PGR_LUXURY = 'Service Collection' OR PRD_PGR_D_2 = 'Complexion'`. Keep legacy exclusion shortcuts only for explicit exclusion-style parity requests.
 
 ---
 
@@ -216,7 +216,7 @@ Use for: Luxury Collection, Service Collection, Entry, etc.
 | Subsubcategory (Exfoliator alone, Face Essence, etc.) | PRD_SUBSUBSEGMENT_D_FINAL_COMP | `PRD_SUBSUBSEGMENT_D_FINAL_COMP = 'Exfoliator'` — use when PRD_SUBSEGMENT_V2_D_FINAL would combine (e.g. "Masks & Exfoliators") |
 | Face, Eye, Body | PRD_SEGMENT_V2_D_FINAL | `PRD_SEGMENT_V2_D_FINAL = 'Face'` |
 | Luxury Collection | PRD_PGR_LUXURY | `PRD_PGR_LUXURY = 'Luxury Collection'` |
-| Service collection (targeting) | **Exclusion only** | `PRD_PGR_LUXURY != 'Luxury Collection' AND PRD_PGR_D_2 != 'Complexion'` — **never** `PRD_PGR_D_2 = 'Service Collection'` |
+| Service collection (targeting) | PRD_PGR_LUXURY (+ optional Complexion) | `PRD_PGR_LUXURY = 'Service Collection'` (or `PRD_PGR_LUXURY = 'Service Collection' OR PRD_PGR_D_2 = 'Complexion'` for combined asks) — **never** `PRD_PGR_D_2 = 'Service Collection'` |
 | Luxury / Luxury Collection | PRD_PGR_LUXURY | `PRD_PGR_LUXURY = 'Luxury Collection'` — **includes Skin Caviar** (Skin Caviar is luxury). |
 | Skin Caviar only (vs other luxury) | PRD_PGR_D_2 | `PRD_PGR_D_2 = 'Skin Caviar'` |
 | Luxury excluding Skin Caviar | both | `PRD_PGR_LUXURY = 'Luxury Collection' AND PRD_PGR_D_2 != 'Skin Caviar'` |

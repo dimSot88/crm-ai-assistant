@@ -72,37 +72,6 @@ def _is_tool_error_summary(summary: str) -> bool:
     )
 
 
-def _clean_success_steps(steps):
-    """Keep concise successful tool steps only (no retries/errors)."""
-    out = []
-    seen = set()
-    label = {
-        "get_schema": "Loaded schema and business rules",
-        "get_distinct_values": "Validated filter values from data",
-        "execute_read_only_query": "Executed analysis query",
-        "execute_final_query": "Executed final query",
-    }
-    for s in steps or []:
-        if s.get("role") != "tool":
-            continue
-        name = s.get("name", "")
-        summary = s.get("summary", "")
-        if _is_tool_error_summary(summary):
-            continue
-        key = (name, summary[:140])
-        if key in seen:
-            continue
-        seen.add(key)
-        out.append(
-            {
-                "name": name,
-                "label": label.get(name, name),
-                "preview": summary[:220] + ("..." if len(summary) > 220 else ""),
-            }
-        )
-    return out
-
-
 def main():
     st.title("🎯 CRM AI Analyst")
     st.caption("Ask for target lists, analyses, or distinct values. I'll use the schema and tools to build SQL and inspect the data.")
@@ -154,13 +123,8 @@ def main():
             llm_model = llm_model_choice
         # Keep response style simple: default prose with bullets when useful.
         st.session_state.agent_memory.pop("format_preference", None)
-        use_router = st.checkbox("Use router (intent)", value=False, key="use_router")
-        show_chain_of_thought = st.checkbox(
-            "Show full chain of thought / logs",
-            value=False,
-            key="show_chain_of_thought",
-            help="Expand to see LLM reasoning, each tool call (args & result), and step-by-step trace.",
-        )
+        # Router is always enabled (no UI toggle).
+        use_router = True
 
     llm_config = build_llm_config(provider=provider, model=llm_model)
     if llm_config["provider"] == "openai" and not get_client(llm_config):
@@ -195,62 +159,6 @@ def main():
 
                     show_sql = _is_targeting_request(prompt)
                     with st.status("Agent workflow in progress...", expanded=True) as status:
-                        live_actions_placeholder = st.empty() if show_chain_of_thought else None
-                        live_action_lines = [] if show_chain_of_thought else None
-
-                        def on_agent_event(event):
-                            if not show_chain_of_thought or live_actions_placeholder is None or live_action_lines is None:
-                                return
-
-                            action = event.get("action", "")
-                            if action == "run_started":
-                                text = "Started run."
-                            elif action == "llm_ready":
-                                text = f"LLM ready: {event.get('provider', '?')} / {event.get('model', '?')}."
-                            elif action == "router_start":
-                                text = "Routing intent..."
-                            elif action == "router_done":
-                                tools = event.get("allowed_tools") or []
-                                text = "Router selected tools: " + ", ".join(tools) if tools else "Router completed."
-                            elif action == "precheck_start":
-                                text = "Running pre-query checklist..."
-                            elif action == "precheck_done":
-                                text = "Pre-query checklist completed."
-                            elif action == "llm_thinking":
-                                text = "LLM thinking..."
-                            elif action == "reasoning":
-                                text = "Reasoning step updated."
-                            elif action == "tool_start":
-                                tool = event.get("tool", "?")
-                                text = f"Calling tool: {tool}..."
-                            elif action == "tool_done":
-                                icon = "OK" if event.get("status") == "success" else "ERR"
-                                text = f"[{icon}] Tool finished: {event.get('tool', '?')}."
-                            elif action == "validator_start":
-                                text = "Running validation..."
-                            elif action == "validator_done":
-                                passed = "pass" if event.get("passed") else "fail"
-                                text = f"Validation {passed} ({event.get('action', 'proceed')})."
-                            elif action == "replan_start":
-                                text = "Validator requested replan."
-                            elif action == "retry_start":
-                                text = "Running execution retry..."
-                            elif action == "clarification_required":
-                                text = "Waiting for clarification before execution."
-                            elif action == "timeout":
-                                text = "Stopped due to timeout."
-                            elif action == "handoff":
-                                text = "Escalating to human handoff."
-                            elif action == "run_complete":
-                                text = f"Run complete (status: {event.get('status', 'success')})."
-                            else:
-                                text = action or "Event"
-
-                            live_action_lines.append(f"- {text}")
-                            live_actions_placeholder.markdown(
-                                "**Live actions**\n" + "\n".join(live_action_lines[-15:])
-                            )
-
                         history = [
                             {"role": m["role"], "content": m["content"]}
                             for m in st.session_state.messages[:-1]
@@ -265,15 +173,10 @@ def main():
                             use_validator=True,
                             enable_tool_trace=True,
                             llm_config=llm_config,
-                            on_agent_event=on_agent_event,
+                            on_agent_event=None,
                             return_benchmark=True,
                         )
                         st.session_state.last_benchmark = benchmark
-                        clean_steps = _clean_success_steps(steps)
-                        if clean_steps:
-                            st.caption("Executed tool steps")
-                            for i, s in enumerate(clean_steps, start=1):
-                                st.write(f"{i}. {s['label']}")
                         status.update(label="Workflow complete", state="complete")
                     st.markdown(response)
                     if st.session_state.last_benchmark:
@@ -284,10 +187,6 @@ def main():
                             st.warning(f"Validation triggered replan: {bm.get('validation_reason')}")
                         if bm.get("status") in {"handoff", "timeout", "clarification_required"}:
                             st.warning(f"Run status: {bm.get('status')}")
-                    if clean_steps:
-                        with st.expander("Steps followed"):
-                            for i, s in enumerate(clean_steps, start=1):
-                                st.write(f"{i}. {s['label']}")
                     if show_sql and extracted_sql and "```" not in response:
                         with st.expander("SQL (targeting only)"):
                             st.code(extracted_sql, language="sql")
@@ -327,55 +226,6 @@ def main():
                                     mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
                                     key="download_xlsx",
                                 )
-                    if show_chain_of_thought and st.session_state.last_benchmark:
-                        trace = st.session_state.last_benchmark.get("agent_trace") or []
-                        if trace:
-                            with st.expander("Full chain of thought / logs", expanded=True):
-                                for entry in trace:
-                                    step_num = entry.get("step", 0)
-                                    if entry.get("type") == "reasoning":
-                                        label = entry.get("label", "reasoning")
-                                        st.markdown(f"**Step {step_num} — {label}**")
-                                        st.markdown(entry.get("content", ""))
-                                        st.divider()
-                                    elif entry.get("type") == "tool":
-                                        name = entry.get("name", "?")
-                                        label = entry.get("label", "tool")
-                                        st.markdown(f"**Step {step_num} — {label}: `{name}`**")
-                                        args = entry.get("args", {})
-                                        if args:
-                                            st.json(args)
-                                        result = entry.get("result", "")
-                                        with st.container():
-                                            st.caption("Result")
-                                            st.code(result[:8000] if result else "(empty)", language=None)
-                                        st.divider()
-                    if st.session_state.last_benchmark:
-                        bm = st.session_state.last_benchmark
-                        with st.expander("Benchmark"):
-                            st.write(
-                                {
-                                    "provider": bm.get("provider"),
-                                    "model": bm.get("model"),
-                                    "runtime_seconds": bm.get("runtime_seconds"),
-                                    "first_response_seconds": bm.get("first_response_seconds"),
-                                    "tool_call_count": bm.get("tool_call_count"),
-                                    "tool_error_count": bm.get("tool_error_count"),
-                                    "validator_replans": bm.get("validator_replans"),
-                                    "sql_extracted": bm.get("sql_extracted"),
-                                    "status": bm.get("status"),
-                                    "validation_passed": bm.get("validation_passed"),
-                                    "validation_action": bm.get("validation_action"),
-                                    "validation_reason": bm.get("validation_reason"),
-                                    "rule_checks_failed": len([c for c in (bm.get("rule_checks") or []) if not c.get("passed")]),
-                                }
-                            )
-                            checks = bm.get("rule_checks") or []
-                            if checks:
-                                st.caption("Rule checks")
-                                for c in checks:
-                                    icon = "✅" if c.get("passed") else "⚠️"
-                                    st.write(f"{icon} {c.get('rule')}: {c.get('message')}")
                     st.session_state.messages.append({"role": "assistant", "content": response})
                 except Exception as e:
                     st.error(f"Error: {e}")

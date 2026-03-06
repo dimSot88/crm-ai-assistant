@@ -87,13 +87,14 @@ Product filters must use the **same tables and column names** as in the Jira SQL
 - **Skin Caviar is part of Luxury Collection.** Many analysts mistakenly think Skin Caviar is not luxury—it is. When the request refers to “luxury” or “Luxury Collection”, include Skin Caviar (use `PRD_PGR_LUXURY = 'Luxury Collection'`). Only when they explicitly want **“Skin Caviar only”** (vs other luxury) use `PRD_PGR_D_2 = 'Skin Caviar'`; for **“luxury excluding Skin Caviar”** use `PRD_PGR_LUXURY = 'Luxury Collection' AND PRD_PGR_D_2 != 'Skin Caviar'`. See the product column reference for the full PRD_PGR_D_2 → PRD_PGR_LUXURY mapping.
 - **Exclusions / NOT IN:** If you exclude by `PRD_PGR_LUXURY = 'Luxury Collection'` (e.g. “clients who did not buy luxury face cream”), you also exclude Skin Caviar buyers. To exclude **other** luxury but keep Skin Caviar, add `PRD_PGR_D_2 != 'Skin Caviar'` in the exclusion condition (e.g. in a NOT IN subquery).
 
-### 3.4 Service collection (not in products table)
+### 3.4 Service collection
 
-- **CRITICAL: “Service collection” is NOT a value in any product column.** Do **not** search for it in `PRD_PGR_D_2`, `PRD_PGR_LUXURY`, or anywhere in `PRODUCTS_ALL_LP`. It does not exist there.
-- Service collection is **only** defined by **exclusion rules** (two conditions combined):
-  - `PRD_PGR_LUXURY != 'Luxury Collection'`
-  - **AND** `PRD_PGR_D_2 != 'Complexion'`
-- Whenever the spec says “Service collection” or “Skin Caviar and Service collection” (and similar), use **only** these two predicates in SQL. Never use `PRD_PGR_D_2 = 'Service Collection'` or any lookup for “Service collection” in the product table.
+- **Canonical mapping:** “Service Collection” is a value in `PRD_PGR_LUXURY`.
+  Use `PRD_PGR_LUXURY = 'Service Collection'` when the request explicitly asks for Service Collection.
+- **Never use** `PRD_PGR_D_2 = 'Service Collection'` (that value does not exist in `PRD_PGR_D_2`).
+- **Complexion handling:** if the request says “Service Collection and/or Complexion”, use:
+  - `PRD_PGR_LUXURY = 'Service Collection' OR PRD_PGR_D_2 = 'Complexion'`
+- **Legacy exclusion shortcut** (`PRD_PGR_LUXURY != 'Luxury Collection' AND PRD_PGR_D_2 != 'Complexion'`) should be used only when the user explicitly requests an exclusion-style audience or when preserving legacy campaign parity.
 
 ### 3.5 Product subcategory (e.g. Face Cream, Eye Cream)
 
@@ -191,7 +192,7 @@ This mirrors the structure of tickets like BDAT2-1157 (White Caviar) and BDAT2-1
 
 | Spec / term | Implementation |
 |-------------|----------------|
-| **Service collection** | **Not a value in any column.** Never use `PRD_PGR_D_2 = 'Service Collection'` or look it up. Use only: `PRD_PGR_LUXURY != 'Luxury Collection' AND PRD_PGR_D_2 != 'Complexion'`. |
+| **Service collection** | Use `PRD_PGR_LUXURY = 'Service Collection'`. Never use `PRD_PGR_D_2 = 'Service Collection'`. For “Service Collection and/or Complexion”, use `PRD_PGR_LUXURY = 'Service Collection' OR PRD_PGR_D_2 = 'Complexion'`. |
 | **Luxury Collection** | `PRD_PGR_LUXURY = 'Luxury Collection'`. **Includes Skin Caviar** (Skin Caviar is luxury). For “Skin Caviar only” use `PRD_PGR_D_2 = 'Skin Caviar'`; for “luxury excluding Skin Caviar” use `PRD_PGR_LUXURY = 'Luxury Collection' AND PRD_PGR_D_2 != 'Skin Caviar'`. |
 | **Subcategory (Face Cream, Eye Cream, etc.)** | `PRD_SUBSEGMENT_V2_D_FINAL` with exact value from reference. |
 | **Subsubcategory (Face Essence, Toner, Face Cream - Night, etc.)** | `PRD_SUBSUBSEGMENT_D_FINAL_COMP` with exact value from reference. |
@@ -210,7 +211,7 @@ When translating questions into queries or asking follow-ups:
 
 1. **Clarify audience:** If the user says “clients” or “customers”, ask or infer whether they mean **prospects**, **inactive**, or **active** (and time windows). Use section 2 and the tables above. **Segment tables:** Only join `CLIENTS_SEGMENT_DURATION` or `CLIENTS_RFM_SEGMENT_DURATION` when segment or active typology is actually mentioned; when you do join, always filter with `CURRENT_DATE() BETWEEN START_DT AND END_DT` to avoid duplicate rows (Type II historicity, §2.0).
 2. **Product names:** Never guess. Before generating filters on `PRD_PGR_D_2`, `PRD_SUBSEGMENT_V2_D_FINAL`, `PRD_SEGMENT`, or `PRD_SPGR_D_LVL2_WO_VOLUME`, **run a distinct-value query** on `lpg_dwh_prod.PRODUCTS_ALL_LP` (section 5) and use the returned strings exactly.
-3. **Special terms:** “Service collection” must **never** be looked up in the product table. Use only the exclusion rules: `PRD_PGR_LUXURY != 'Luxury Collection' AND PRD_PGR_D_2 != 'Complexion'`. For “Luxury Collection” use `PRD_PGR_LUXURY = 'Luxury Collection'` (section 3.3–3.4 and quick reference section 8).
+3. **Special terms:** For “Service collection”, use `PRD_PGR_LUXURY = 'Service Collection'` (and never `PRD_PGR_D_2 = 'Service Collection'`). For “Service Collection and/or Complexion”, use `PRD_PGR_LUXURY = 'Service Collection' OR PRD_PGR_D_2 = 'Complexion'`. Use legacy exclusion shortcuts only when explicitly requested. For “Luxury Collection” use `PRD_PGR_LUXURY = 'Luxury Collection'` (section 3.3–3.4 and quick reference section 8).
 4. **Structure:** Prefer building one subquery per target group, then merging (section 1 and 6). Use the same table names as in the Jira SQL (section 4). Use **CNT_ID** as the client key everywhere (no CLIENT_ID).
 5. **Vague requests:** Ask follow-up questions (e.g. “Do you mean active clients only?”, “Which product group: White Caviar, Skin Caviar, or both?”) and then apply this README to build the SQL.
 

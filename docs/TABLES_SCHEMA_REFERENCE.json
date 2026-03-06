@@ -1,0 +1,1111 @@
+{
+  "source": "crm_chat_app/tables_schema.sql",
+  "generated_on": "2026-03-06",
+  "tables": [
+    {
+      "table": "CONTACTS_ALL",
+      "columns": [
+        {
+          "name": "CNT_ID",
+          "type": "STRING",
+          "description": ""
+        },
+        {
+          "name": "CNT_SOURCE",
+          "type": "STRING",
+          "description": ""
+        },
+        {
+          "name": "CNT_CODE",
+          "type": "STRING",
+          "description": ""
+        },
+        {
+          "name": "CNT_PERSON_CONTACT_ID",
+          "type": "STRING",
+          "description": ""
+        },
+        {
+          "name": "CNT_SFCC_CUSTOMER_NUMBER",
+          "type": "STRING",
+          "description": ""
+        },
+        {
+          "name": "CNT_SFCC_ACCOUNT_ID",
+          "type": "STRING",
+          "description": ""
+        },
+        {
+          "name": "CNT_CAPTURED",
+          "type": "STRING",
+          "description": ""
+        },
+        {
+          "name": "CNT_DAIGOU_FLAG",
+          "type": "INTEGER",
+          "description": ""
+        },
+        {
+          "name": "CNT_GENDER",
+          "type": "STRING",
+          "description": ""
+        },
+        {
+          "name": "CNT_TREATMENT",
+          "type": "STRING",
+          "description": ""
+        },
+        {
+          "name": "CNT_REGISTR_DATE",
+          "type": "DATE",
+          "description": ""
+        },
+        {
+          "name": "CNT_REGISTR_BA",
+          "type": "STRING",
+          "description": ""
+        },
+        {
+          "name": "CNT_REGISTR_POS",
+          "type": "STRING",
+          "description": ""
+        },
+        {
+          "name": "CNT_REGISTR_COUNTRY_CODE",
+          "type": "STRING",
+          "description": ""
+        },
+        {
+          "name": "CNT_RESIDENCE_COUNTRY_CODE",
+          "type": "STRING",
+          "description": ""
+        },
+        {
+          "name": "CNT_RESIDENCE_COUNTRY_DESCRIPTION",
+          "type": "STRING",
+          "description": ""
+        },
+        {
+          "name": "CNT_COUNTRY_OF_ORIGIN",
+          "type": "STRING",
+          "description": ""
+        },
+        {
+          "name": "CNT_COUNTRY_OF_ORIGIN_DESCRIPTION",
+          "type": "STRING",
+          "description": ""
+        },
+        {
+          "name": "CNT_CONTACTABLE_FLAG",
+          "type": "INTEGER",
+          "description": ""
+        },
+        {
+          "name": "CNT_CONTACTABLE_BY_PHONE_FLAG",
+          "type": "INTEGER",
+          "description": ""
+        },
+        {
+          "name": "CNT_CONTACTABLE_BY_MAIL_FLAG",
+          "type": "INTEGER",
+          "description": ""
+        },
+        {
+          "name": "CNT_CONTACTABLE_BY_EMAIL_FLAG",
+          "type": "INTEGER",
+          "description": ""
+        },
+        {
+          "name": "CNT_CONTACTABLE_BY_SMS_FLAG",
+          "type": "INTEGER",
+          "description": ""
+        },
+        {
+          "name": "CNT_CONTACTABLE_BY_PERSONAL_EMAIL_FLAG",
+          "type": "INTEGER",
+          "description": ""
+        },
+        {
+          "name": "CNT_CONTACTABLE_BY_SURVEY_FLAG",
+          "type": "INTEGER",
+          "description": ""
+        },
+        {
+          "name": "CNT_GENERAL_CONSENT",
+          "type": "INTEGER",
+          "description": ""
+        },
+        {
+          "name": "CNT_MARKETING_CONSENT",
+          "type": "INTEGER",
+          "description": ""
+        },
+        {
+          "name": "CNT_DATA_SHARING_CONSENT",
+          "type": "STRING",
+          "description": ""
+        },
+        {
+          "name": "CNT_OVERSEAS_DATA_TRANSFER_CONSENT",
+          "type": "STRING",
+          "description": ""
+        },
+        {
+          "name": "CNT_FIRST_LOYALTY_ENROLMENT_DATE",
+          "type": "DATE",
+          "description": ""
+        },
+        {
+          "name": "CNT_LAST_LOYALTY_DISENROLMENT_DATE",
+          "type": "DATE",
+          "description": ""
+        },
+        {
+          "name": "CNT_LAST_LOYALTY_ENROLMENT_DATE",
+          "type": "DATE",
+          "description": ""
+        },
+        {
+          "name": "CNT_LOYALTY_PROGRAM_ENROLLED_FLAG",
+          "type": "INTEGER",
+          "description": ""
+        },
+        {
+          "name": "CNT_WELCOME_CAVIAR_BEADS_RECEIVED",
+          "type": "INTEGER",
+          "description": ""
+        },
+        {
+          "name": "CNT_CAVIAR_BEADS_BALANCE",
+          "type": "INTEGER",
+          "description": ""
+        },
+        {
+          "name": "CNT_CAVIAR_BEADS_GAINED_CURRENT",
+          "type": "INTEGER",
+          "description": ""
+        },
+        {
+          "name": "CNT_CAVIAR_BEADS_SPENT_CURRENT",
+          "type": "INTEGER",
+          "description": ""
+        },
+        {
+          "name": "CNT_BIRTHDAY",
+          "type": "INTEGER",
+          "description": ""
+        },
+        {
+          "name": "CNT_BIRTHMONTH",
+          "type": "INTEGER",
+          "description": ""
+        },
+        {
+          "name": "CNT_BIRTHYEAR",
+          "type": "INTEGER",
+          "description": ""
+        },
+        {
+          "name": "CNT_BIRTHDATE_CAPTURED",
+          "type": "BOOLEAN",
+          "description": ""
+        },
+        {
+          "name": "CNT_BIRTHDATE",
+          "type": "DATE",
+          "description": ""
+        },
+        {
+          "name": "CNT_AGE",
+          "type": "INTEGER",
+          "description": ""
+        },
+        {
+          "name": "CNT_AGE_RANGE",
+          "type": "STRING",
+          "description": ""
+        }
+      ]
+    },
+    {
+      "table": "DIM_BA_BAS",
+      "columns": [
+        {
+          "name": "BA_ID",
+          "type": "STRING",
+          "description": ""
+        },
+        {
+          "name": "BA_CODE",
+          "type": "STRING",
+          "description": ""
+        },
+        {
+          "name": "BA_EMPLOYEE_CODE",
+          "type": "INTEGER",
+          "description": ""
+        },
+        {
+          "name": "BA_NAME",
+          "type": "STRING",
+          "description": ""
+        },
+        {
+          "name": "BA_SOURCE",
+          "type": "STRING",
+          "description": ""
+        },
+        {
+          "name": "BA_SUCCESSFACTORS_CODE",
+          "type": "STRING",
+          "description": ""
+        }
+      ]
+    },
+    {
+      "table": "FCT_FX_RATES_MONTHLY",
+      "columns": [
+        {
+          "name": "FX_BILLING_TARGET_YM_ID",
+          "type": "STRING",
+          "description": ""
+        },
+        {
+          "name": "AVG_RATE",
+          "type": "FLOAT",
+          "description": ""
+        },
+        {
+          "name": "BILLING_CURRENCY",
+          "type": "STRING",
+          "description": ""
+        },
+        {
+          "name": "TARGET_CURRENCY",
+          "type": "STRING",
+          "description": ""
+        },
+        {
+          "name": "YEAR_MONTH",
+          "type": "INTEGER",
+          "description": ""
+        }
+      ]
+    },
+    {
+      "table": "PRODUCTS_ALL_LP",
+      "columns": [
+        {
+          "name": "PRD_ID",
+          "type": "STRING",
+          "description": ""
+        },
+        {
+          "name": "PRD_EAN_CODE",
+          "type": "STRING",
+          "description": ""
+        },
+        {
+          "name": "PRD_IS_ACTIVE",
+          "type": "STRING",
+          "description": ""
+        },
+        {
+          "name": "PRD_PGR",
+          "type": "STRING",
+          "description": ""
+        },
+        {
+          "name": "PRD_PGR_D",
+          "type": "STRING",
+          "description": ""
+        },
+        {
+          "name": "PRD_CATEGORY",
+          "type": "STRING",
+          "description": ""
+        },
+        {
+          "name": "PRD_CATEGORY_D",
+          "type": "STRING",
+          "description": ""
+        },
+        {
+          "name": "PRD_SEGMENT",
+          "type": "STRING",
+          "description": ""
+        },
+        {
+          "name": "PRD_SEGMENT_D",
+          "type": "STRING",
+          "description": ""
+        },
+        {
+          "name": "PRD_SUBSEGMENT",
+          "type": "STRING",
+          "description": ""
+        },
+        {
+          "name": "PRD_SUBSEGMENT_D",
+          "type": "STRING",
+          "description": ""
+        },
+        {
+          "name": "PRD_ITEM_GROUP",
+          "type": "INTEGER",
+          "description": ""
+        },
+        {
+          "name": "PRD_ITEM_GROUP_KD",
+          "type": "STRING",
+          "description": ""
+        },
+        {
+          "name": "PRD_SPGR",
+          "type": "STRING",
+          "description": ""
+        },
+        {
+          "name": "PRD_SPGR_D",
+          "type": "STRING",
+          "description": ""
+        },
+        {
+          "name": "PRD_NAME",
+          "type": "STRING",
+          "description": ""
+        },
+        {
+          "name": "PRD_NART",
+          "type": "STRING",
+          "description": ""
+        },
+        {
+          "name": "PRD_NART_D",
+          "type": "STRING",
+          "description": ""
+        },
+        {
+          "name": "PRD_COLOR_SHADE",
+          "type": "STRING",
+          "description": ""
+        },
+        {
+          "name": "PRD_COLOR_SHADE_D",
+          "type": "STRING",
+          "description": ""
+        },
+        {
+          "name": "PRD_COLOR_SHADE_KD",
+          "type": "STRING",
+          "description": ""
+        },
+        {
+          "name": "PRD_SUBSEGMENT_D_FINAL",
+          "type": "STRING",
+          "description": ""
+        },
+        {
+          "name": "PRD_SUBSUBSEGMENT_D_FINAL",
+          "type": "STRING",
+          "description": ""
+        },
+        {
+          "name": "PRD_SEGMENT_D_FINAL",
+          "type": "STRING",
+          "description": ""
+        },
+        {
+          "name": "PRD_SPGR_D_LVL1_W_VOLUME",
+          "type": "STRING",
+          "description": ""
+        },
+        {
+          "name": "PRD_SPGR_D_LVL1_WO_VOLUME",
+          "type": "STRING",
+          "description": ""
+        },
+        {
+          "name": "PRD_SPGR_D_LVL2_W_VOLUME",
+          "type": "STRING",
+          "description": ""
+        },
+        {
+          "name": "PRD_SPGR_D_LVL2_WO_VOLUME",
+          "type": "STRING",
+          "description": ""
+        },
+        {
+          "name": "PRD_PGR_D_NAME",
+          "type": "STRING",
+          "description": ""
+        },
+        {
+          "name": "PRD_PGR_LUXURY",
+          "type": "STRING",
+          "description": ""
+        },
+        {
+          "name": "PRD_PGR_SHORT_NAME",
+          "type": "STRING",
+          "description": ""
+        },
+        {
+          "name": "PRD_SEGMENT_V2_D_FINAL",
+          "type": "STRING",
+          "description": ""
+        },
+        {
+          "name": "PRD_SUBSEGMENT_D_FINAL_COMP",
+          "type": "STRING",
+          "description": ""
+        },
+        {
+          "name": "PRD_SUBSUBSEGMENT_D_FINAL_COMP",
+          "type": "STRING",
+          "description": ""
+        },
+        {
+          "name": "PRD_SUBSEGMENT_V2_D_FINAL",
+          "type": "STRING",
+          "description": ""
+        },
+        {
+          "name": "PRD_PGR_D_2",
+          "type": "STRING",
+          "description": ""
+        }
+      ]
+    },
+    {
+      "table": "STORES_ALL",
+      "columns": [
+        {
+          "name": "STR_ID",
+          "type": "STRING",
+          "description": ""
+        },
+        {
+          "name": "STR_ADDR",
+          "type": "STRING",
+          "description": ""
+        },
+        {
+          "name": "STR_ARC_SIGNED",
+          "type": "STRING",
+          "description": ""
+        },
+        {
+          "name": "STR_CITY",
+          "type": "STRING",
+          "description": ""
+        },
+        {
+          "name": "STR_CITY_FLAG",
+          "type": "INTEGER",
+          "description": ""
+        },
+        {
+          "name": "STR_CITYLOCAL",
+          "type": "STRING",
+          "description": ""
+        },
+        {
+          "name": "STR_CODE",
+          "type": "STRING",
+          "description": ""
+        },
+        {
+          "name": "STR_COUNTRY_AREA",
+          "type": "STRING",
+          "description": ""
+        },
+        {
+          "name": "STR_COUNTRY_ISO2_CHANNEL_ID",
+          "type": "STRING",
+          "description": ""
+        },
+        {
+          "name": "STR_COUNTRY_ISO2_FLAG",
+          "type": "INTEGER",
+          "description": ""
+        },
+        {
+          "name": "STR_COUNTRY_NAME",
+          "type": "STRING",
+          "description": ""
+        },
+        {
+          "name": "STR_COUNTRYISO2",
+          "type": "STRING",
+          "description": ""
+        },
+        {
+          "name": "STR_COUNTRYISO2_CHANNEL",
+          "type": "STRING",
+          "description": ""
+        },
+        {
+          "name": "STR_DATA_QUALITY",
+          "type": "INTEGER",
+          "description": ""
+        },
+        {
+          "name": "STR_DATE_CLOSURE",
+          "type": "STRING",
+          "description": ""
+        },
+        {
+          "name": "STR_DATE_OPENING",
+          "type": "STRING",
+          "description": ""
+        },
+        {
+          "name": "STR_DATECLOSURE_FLAG",
+          "type": "INTEGER",
+          "description": ""
+        },
+        {
+          "name": "STR_DATEOPENING_FLAG",
+          "type": "INTEGER",
+          "description": ""
+        },
+        {
+          "name": "STR_DESIGN_CONCEPT",
+          "type": "STRING",
+          "description": ""
+        },
+        {
+          "name": "STR_DISTRIBUTION_CHANNEL_GROUP",
+          "type": "STRING",
+          "description": ""
+        },
+        {
+          "name": "STR_DISTRIBUTION_SUBCHANNEL",
+          "type": "STRING",
+          "description": ""
+        },
+        {
+          "name": "STR_DISTRIBUTOR",
+          "type": "STRING",
+          "description": ""
+        },
+        {
+          "name": "STR_DISTRIBUTOR_FLAG",
+          "type": "INTEGER",
+          "description": ""
+        },
+        {
+          "name": "STR_DISTRICT",
+          "type": "STRING",
+          "description": ""
+        },
+        {
+          "name": "STR_DOOR_CATEGORY",
+          "type": "STRING",
+          "description": ""
+        },
+        {
+          "name": "STR_DOOR_KEY_TYPE",
+          "type": "STRING",
+          "description": ""
+        },
+        {
+          "name": "STR_DOOR_TYPE",
+          "type": "STRING",
+          "description": ""
+        },
+        {
+          "name": "STR_FACIAL_CABINS",
+          "type": "STRING",
+          "description": ""
+        },
+        {
+          "name": "STR_FACIAL_ROOMS_FLAG",
+          "type": "INTEGER",
+          "description": ""
+        },
+        {
+          "name": "STR_FTE",
+          "type": "FLOAT",
+          "description": ""
+        },
+        {
+          "name": "STR_FTE_GROUP",
+          "type": "STRING",
+          "description": ""
+        },
+        {
+          "name": "STR_HOUSENUMBER",
+          "type": "STRING",
+          "description": ""
+        },
+        {
+          "name": "STR_HOUSENUMBERLOCAL",
+          "type": "STRING",
+          "description": ""
+        },
+        {
+          "name": "STR_IATA_CODE",
+          "type": "STRING",
+          "description": ""
+        },
+        {
+          "name": "STR_IN_LOYALTY_PROGRAMME",
+          "type": "STRING",
+          "description": ""
+        },
+        {
+          "name": "STR_LAST_TRANSACTION_DATE",
+          "type": "STRING",
+          "description": ""
+        },
+        {
+          "name": "STR_LOCATION_RETAILER",
+          "type": "STRING",
+          "description": ""
+        },
+        {
+          "name": "STR_LOCATION_TYPE",
+          "type": "STRING",
+          "description": ""
+        },
+        {
+          "name": "STR_MARKET",
+          "type": "STRING",
+          "description": ""
+        },
+        {
+          "name": "STR_NAME",
+          "type": "STRING",
+          "description": ""
+        },
+        {
+          "name": "STR_NSD_FLAG",
+          "type": "INTEGER",
+          "description": ""
+        },
+        {
+          "name": "STR_NUM_OF_POS",
+          "type": "INTEGER",
+          "description": ""
+        },
+        {
+          "name": "STR_NUMBER",
+          "type": "STRING",
+          "description": ""
+        },
+        {
+          "name": "STR_PERSONALISATION_LEVEL",
+          "type": "STRING",
+          "description": ""
+        },
+        {
+          "name": "STR_PHONE",
+          "type": "STRING",
+          "description": ""
+        },
+        {
+          "name": "STR_PHONE_FLAG",
+          "type": "INTEGER",
+          "description": ""
+        },
+        {
+          "name": "STR_PLANNABLE_FLAG",
+          "type": "INTEGER",
+          "description": ""
+        },
+        {
+          "name": "STR_PLANNING_CURRENCY",
+          "type": "STRING",
+          "description": ""
+        },
+        {
+          "name": "STR_POSLINK",
+          "type": "STRING",
+          "description": ""
+        },
+        {
+          "name": "STR_POSTCODE",
+          "type": "STRING",
+          "description": ""
+        },
+        {
+          "name": "STR_POSTCODE_FLAG",
+          "type": "INTEGER",
+          "description": ""
+        },
+        {
+          "name": "STR_REGION",
+          "type": "STRING",
+          "description": ""
+        },
+        {
+          "name": "STR_REGION_CODE",
+          "type": "STRING",
+          "description": ""
+        },
+        {
+          "name": "STR_RELOCATION_GROUP",
+          "type": "STRING",
+          "description": ""
+        },
+        {
+          "name": "STR_RELOCATION_STORE",
+          "type": "STRING",
+          "description": ""
+        },
+        {
+          "name": "STR_RETAIL_MANAGER",
+          "type": "STRING",
+          "description": ""
+        },
+        {
+          "name": "STR_RETAILER",
+          "type": "STRING",
+          "description": ""
+        },
+        {
+          "name": "STR_RETAILER_FLAG",
+          "type": "INTEGER",
+          "description": ""
+        },
+        {
+          "name": "STR_SALES_CLUSTER",
+          "type": "STRING",
+          "description": ""
+        },
+        {
+          "name": "STR_SAP_DISTRIBUTOR_MODEL",
+          "type": "INTEGER",
+          "description": ""
+        },
+        {
+          "name": "STR_SAP_SALES_ORGANISATION",
+          "type": "INTEGER",
+          "description": ""
+        },
+        {
+          "name": "STR_SAPCUSTOMER",
+          "type": "STRING",
+          "description": ""
+        },
+        {
+          "name": "STR_SAPCUSTOMER_FLAG",
+          "type": "INTEGER",
+          "description": ""
+        },
+        {
+          "name": "STR_SAPCUSTOMER_VALID_FLAG",
+          "type": "INTEGER",
+          "description": ""
+        },
+        {
+          "name": "STR_SAPPAYER",
+          "type": "INTEGER",
+          "description": ""
+        },
+        {
+          "name": "STR_SERVICED_FLAG",
+          "type": "INTEGER",
+          "description": ""
+        },
+        {
+          "name": "STR_SLT_REGION",
+          "type": "STRING",
+          "description": ""
+        },
+        {
+          "name": "STR_SLT_SUBREGION",
+          "type": "STRING",
+          "description": ""
+        },
+        {
+          "name": "STR_SOLD_TO_PARTY_ID",
+          "type": "STRING",
+          "description": ""
+        },
+        {
+          "name": "STR_SOURCE",
+          "type": "STRING",
+          "description": ""
+        },
+        {
+          "name": "STR_SOURCE_LEVEL",
+          "type": "INTEGER",
+          "description": ""
+        },
+        {
+          "name": "STR_SOURCE_TYPE",
+          "type": "STRING",
+          "description": ""
+        },
+        {
+          "name": "STR_STATUS",
+          "type": "STRING",
+          "description": ""
+        },
+        {
+          "name": "STR_STREET",
+          "type": "STRING",
+          "description": ""
+        },
+        {
+          "name": "STR_STREET_FLAG",
+          "type": "INTEGER",
+          "description": ""
+        },
+        {
+          "name": "STR_STREETLOCAL",
+          "type": "STRING",
+          "description": ""
+        },
+        {
+          "name": "STR_SUBLOCATION_RETAILER",
+          "type": "STRING",
+          "description": ""
+        },
+        {
+          "name": "STR_SUBREGION_CODE",
+          "type": "STRING",
+          "description": ""
+        },
+        {
+          "name": "STR_SUBREGION",
+          "type": "STRING",
+          "description": ""
+        },
+        {
+          "name": "STR_SYRETA_CODE",
+          "type": "STRING",
+          "description": ""
+        },
+        {
+          "name": "STR_TYPE",
+          "type": "STRING",
+          "description": ""
+        },
+        {
+          "name": "STR_TYPE_GROUP",
+          "type": "STRING",
+          "description": ""
+        },
+        {
+          "name": "STR_TYPE2NDLEVEL",
+          "type": "STRING",
+          "description": ""
+        },
+        {
+          "name": "LKH_CSV_DATE",
+          "type": "DATETIME",
+          "description": ""
+        },
+        {
+          "name": "STR_POS_ID",
+          "type": "STRING",
+          "description": ""
+        },
+        {
+          "name": "STR_CATEGORY",
+          "type": "STRING",
+          "description": ""
+        },
+        {
+          "name": "STR_CATEGORY_V2",
+          "type": "STRING",
+          "description": ""
+        },
+        {
+          "name": "STR_SUBCATEGORY",
+          "type": "STRING",
+          "description": ""
+        },
+        {
+          "name": "STR_min_capture_dt",
+          "type": "DATE",
+          "description": ""
+        },
+        {
+          "name": "STR_max_capture_dt",
+          "type": "DATE",
+          "description": ""
+        },
+        {
+          "name": "STR_lfl_2020",
+          "type": "INTEGER",
+          "description": ""
+        },
+        {
+          "name": "STR_lfl_2021",
+          "type": "INTEGER",
+          "description": ""
+        },
+        {
+          "name": "STR_lfl_2022",
+          "type": "INTEGER",
+          "description": ""
+        },
+        {
+          "name": "STR_lfl_2023",
+          "type": "INTEGER",
+          "description": ""
+        },
+        {
+          "name": "STR_lfl_2024",
+          "type": "INTEGER",
+          "description": ""
+        },
+        {
+          "name": "STR_lfl_2025",
+          "type": "INTEGER",
+          "description": ""
+        },
+        {
+          "name": "STR_lfl_2026",
+          "type": "INTEGER",
+          "description": ""
+        },
+        {
+          "name": "STR_lfl_2027",
+          "type": "INTEGER",
+          "description": ""
+        },
+        {
+          "name": "STR_lfl_2028",
+          "type": "INTEGER",
+          "description": ""
+        },
+        {
+          "name": "STR_lfl_2029",
+          "type": "INTEGER",
+          "description": ""
+        },
+        {
+          "name": "STR_lfl_2030",
+          "type": "INTEGER",
+          "description": ""
+        }
+      ]
+    },
+    {
+      "table": "TRANS_ALL",
+      "columns": [
+        {
+          "name": "CNT_ID",
+          "type": "STRING",
+          "description": ""
+        },
+        {
+          "name": "TRX_DATE",
+          "type": "DATE",
+          "description": ""
+        },
+        {
+          "name": "TRX_HEADER_ID",
+          "type": "STRING",
+          "description": ""
+        },
+        {
+          "name": "TRX_HEADER_CODE",
+          "type": "STRING",
+          "description": ""
+        },
+        {
+          "name": "TRX_CURRENCY",
+          "type": "STRING",
+          "description": ""
+        },
+        {
+          "name": "TRX_TRANSACTIONAL_FLAG",
+          "type": "INTEGER",
+          "description": ""
+        },
+        {
+          "name": "TRX_CNT_CAPTURED",
+          "type": "STRING",
+          "description": ""
+        },
+        {
+          "name": "TRX_SOURCE",
+          "type": "STRING",
+          "description": ""
+        },
+        {
+          "name": "STR_POS_ID",
+          "type": "STRING",
+          "description": ""
+        },
+        {
+          "name": "STR_BA_ID",
+          "type": "STRING",
+          "description": ""
+        },
+        {
+          "name": "PRD_ID",
+          "type": "STRING",
+          "description": ""
+        },
+        {
+          "name": "TRX_ITEM_ID",
+          "type": "STRING",
+          "description": ""
+        },
+        {
+          "name": "TRX_LOCAL_TOURIST",
+          "type": "STRING",
+          "description": ""
+        },
+        {
+          "name": "TRX_TYPE_BASED_ON_ITEM_SALES",
+          "type": "STRING",
+          "description": ""
+        },
+        {
+          "name": "TRX_VAT_INCLUDED_FLAG",
+          "type": "INTEGER",
+          "description": ""
+        },
+        {
+          "name": "TRX_VAT_APPLIED",
+          "type": "FLOAT",
+          "description": ""
+        },
+        {
+          "name": "TRX_SALES_QTY",
+          "type": "INTEGER",
+          "description": ""
+        },
+        {
+          "name": "TRX_FX_RATE_CHF",
+          "type": "FLOAT",
+          "description": ""
+        },
+        {
+          "name": "TRX_TYPE",
+          "type": "STRING",
+          "description": ""
+        },
+        {
+          "name": "TRX_SALES_AMOUNT_CHF",
+          "type": "FLOAT",
+          "description": ""
+        },
+        {
+          "name": "TRX_SALES_AMOUNT_RSP_CHF",
+          "type": "FLOAT",
+          "description": ""
+        },
+        {
+          "name": "TRX_SIGN",
+          "type": "STRING",
+          "description": ""
+        },
+        {
+          "name": "TRX_SALES_AMOUNT_RRP_CHF",
+          "type": "FLOAT",
+          "description": ""
+        }
+      ]
+    }
+  ]
+}
