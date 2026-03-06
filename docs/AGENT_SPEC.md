@@ -4,6 +4,22 @@ Recipe of what we have built. Use this as the reference for building and extendi
 
 ---
 
+## 0. Canonical Reference Set
+
+For current and future development, use these documents together:
+
+- `ASSISTANT_OPERATING_RULEBOOK.md`
+- `KPI_DEFINITIONS_AND_SQL_CONTRACT.md`
+- `SCHEMA_REFERENCE_AND_GET_SCHEMA_POLICY.md`
+- `PRODUCT_HIERARCHY_AND_COLUMN_SELECTION.md`
+- `TARGETING_README.md`
+- `PRODUCT_COLUMN_REFERENCE.md`
+- `tables_schema.sql`
+
+If there is a conflict between files, resolve it and update all impacted docs. Do not keep contradictory business rules.
+
+---
+
 ## 1. Design Principles
 
 | Principle | Application in CRM Analyst |

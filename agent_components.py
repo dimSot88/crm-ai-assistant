@@ -4,7 +4,7 @@ Agent components: Router, Context Builder, Validator, Tool Trace Logging, Human 
 import json
 import os
 import re
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional, Tuple
 
 APP_DIR = os.path.dirname(os.path.abspath(__file__))
@@ -24,11 +24,17 @@ def log_tool_call(
     """Persist tool call for audit. Appends one JSON line per call."""
     path = trace_path or TOOL_TRACE_PATH
     try:
+        now_utc = datetime.now(timezone.utc)
+        now_local = datetime.now().astimezone()
         entry = {
             "tool_name": tool_name,
             "input": input_args,
             "output": output[:2000] + ("..." if len(output) > 2000 else ""),
-            "timestamp": datetime.utcnow().isoformat() + "Z",
+            # Keep legacy key for backward compatibility, plus explicit timestamp variants.
+            "timestamp": now_utc.isoformat(),
+            "timestamp_utc": now_utc.isoformat(),
+            "timestamp_local": now_local.isoformat(),
+            "timestamp_unix_ms": int(now_utc.timestamp() * 1000),
             "status": status,
         }
         with open(path, "a", encoding="utf-8") as f:

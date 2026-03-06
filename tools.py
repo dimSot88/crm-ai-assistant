@@ -3,16 +3,22 @@ Tools for the AI Analyst agent: schema context, distinct values, and optional qu
 """
 import csv
 import io
+import json
 import os
 import re
 from typing import Any, Dict, List, Optional
 
 APP_DIR = os.path.dirname(os.path.abspath(__file__))
+DOCS_DIR = os.path.join(APP_DIR, "docs")
 # Schema file may live in workspace root (parent of crm_chat_app) or inside crm_chat_app
 TABLES_SCHEMA_PATH = os.path.join(APP_DIR, "..", "tables_schema.sql")
 TABLES_SCHEMA_PATH_ALT = os.path.join(APP_DIR, "tables_schema.sql")
-README_PATH = os.path.join(APP_DIR, "TARGETING_README.md")
-MAPPING_PATH = os.path.join(APP_DIR, "PRODUCT_COLUMN_REFERENCE.md")
+SCHEMA_REFERENCE_MD_PATH = os.path.join(DOCS_DIR, "SCHEMA_REFERENCE.md")
+SCHEMA_REFERENCE_JSON_PATH = os.path.join(DOCS_DIR, "TABLES_SCHEMA_REFERENCE.json")
+README_PATH = os.path.join(DOCS_DIR, "TARGETING_README.md")
+README_PATH_LEGACY = os.path.join(APP_DIR, "TARGETING_README.md")
+MAPPING_PATH = os.path.join(DOCS_DIR, "PRODUCT_COLUMN_REFERENCE.md")
+MAPPING_PATH_LEGACY = os.path.join(APP_DIR, "PRODUCT_COLUMN_REFERENCE.md")
 
 # Full table names allowed for get_distinct_values (BigQuery). Column whitelist is built from schema.
 ALLOWED_TABLES = frozenset({
@@ -44,6 +50,77 @@ SEGMENT_TABLE_COLUMNS = frozenset({"CNT_ID", "ACTIVE_TYPO", "SEGMENT", "START_DT
 MAX_ROWS_DISTINCT = 500   # get_distinct_values
 MAX_ROWS_QUERY = 1000     # execute_read_only_query (max rows per SELECT)
 MAX_ROWS_FINAL_QUERY = 2000  # execute_final_query read cap when SELECT
+MAX_ROWS_TARGETING_QUERY = 5000  # targeting/export queries can return more rows
+
+
+def _canonicalize_table_ref(table: str) -> str:
+    """Normalize table reference text for whitelist checks."""
+    return (table or "").strip().strip("`").strip()
+
+
+def _resolve_allowed_table_case_insensitive(table: str) -> Optional[str]:
+    """Return exact allowed table string when casing differs."""
+    t = _canonicalize_table_ref(table)
+    if not t:
+        return None
+    lower_map = {a.lower(): a for a in ALLOWED_TABLES}
+    return lower_map.get(t.lower())
+
+
+def _ensure_bigquery_credentials_env() -> Optional[str]:
+    """
+    Ensure GOOGLE_APPLICATION_CREDENTIALS points to a valid absolute file path.
+    This prevents runtime failures when .env stores a relative credential path.
+    Returns an error string when an explicit env path is configured but missing.
+    """
+    env_key = "GOOGLE_APPLICATION_CREDENTIALS"
+    configured = (os.getenv(env_key) or "").strip()
+
+    if configured and os.path.isabs(configured) and os.path.exists(configured):
+        return None
+
+    checked: List[str] = []
+    candidates: List[str] = []
+    if configured:
+        candidates.extend(
+            [
+                configured,
+                os.path.join(os.getcwd(), configured),
+                os.path.join(APP_DIR, configured),
+                os.path.join(os.path.dirname(APP_DIR), configured),
+            ]
+        )
+
+    # Safe fallbacks for local runs when env path is absent or relative.
+    candidates.extend(
+        [
+            os.path.join(APP_DIR, "analytics-cloud-358904-f22c41169d5b.json"),
+            os.path.join(os.path.dirname(APP_DIR), "analytics-cloud-358904-f22c41169d5b.json"),
+            os.path.join(APP_DIR, "bq-credentials.json"),
+            os.path.join(os.path.dirname(APP_DIR), "bq-credentials.json"),
+        ]
+    )
+
+    seen: set[str] = set()
+    for candidate in candidates:
+        if not candidate:
+            continue
+        abs_candidate = os.path.abspath(candidate)
+        if abs_candidate in seen:
+            continue
+        seen.add(abs_candidate)
+        checked.append(abs_candidate)
+        if os.path.exists(abs_candidate):
+            os.environ[env_key] = abs_candidate
+            return None
+
+    if configured:
+        preview = ", ".join(checked[:4]) if checked else "(none)"
+        return (
+            f"configured credential file was not found: {configured}. "
+            f"Checked: {preview}"
+        )
+    return None
 
 
 def load_tables_schema_text() -> str:
@@ -58,6 +135,29 @@ def load_tables_schema_text() -> str:
             except Exception:
                 pass
     return ""
+
+
+def load_schema_reference_markdown() -> str:
+    """Load optional schema reference markdown for richer LLM context."""
+    if not os.path.exists(SCHEMA_REFERENCE_MD_PATH):
+        return ""
+    try:
+        with open(SCHEMA_REFERENCE_MD_PATH, "r", encoding="utf-8") as f:
+            return f.read()
+    except Exception:
+        return ""
+
+
+def load_schema_reference_json_text() -> str:
+    """Load optional schema reference JSON for richer LLM context."""
+    if not os.path.exists(SCHEMA_REFERENCE_JSON_PATH):
+        return ""
+    try:
+        with open(SCHEMA_REFERENCE_JSON_PATH, "r", encoding="utf-8") as f:
+            data = json.load(f)
+        return json.dumps(data, ensure_ascii=False, indent=2)
+    except Exception:
+        return ""
 
 
 def _parse_tables_schema() -> dict[str, set[str]]:
@@ -97,9 +197,32 @@ TABLE_COLUMNS_WHITELIST = _build_table_columns_whitelist()
 
 def normalize_table(table: str) -> Optional[str]:
     """Return full table name if allowed, else None."""
-    t = table.strip()
-    if t in ALLOWED_TABLES:
-        return t
+    t = _canonicalize_table_ref(table)
+    direct = _resolve_allowed_table_case_insensitive(t)
+    if direct:
+        return direct
+
+    # Accept short table names (case-insensitive).
+    short_map = {k.lower(): v for k, v in SHORT_TO_FULL_TABLE.items()}
+    short_hit = short_map.get(t.lower())
+    if short_hit:
+        return short_hit if short_hit in ALLOWED_TABLES else None
+
+    # Accept fully-qualified refs (project.dataset.table) when dataset.table
+    # is whitelisted, e.g. analytics-cloud-358904.lpg_dwh_prod.TRANS_ALL.
+    parts = t.split(".")
+    if len(parts) >= 3:
+        dataset_table = ".".join(parts[-2:])
+        direct2 = _resolve_allowed_table_case_insensitive(dataset_table)
+        if direct2:
+            return direct2
+        short2 = short_map.get(dataset_table.lower())
+        if short2:
+            return short2 if short2 in ALLOWED_TABLES else None
+        last = short_map.get(parts[-1].lower())
+        if last:
+            return last if last in ALLOWED_TABLES else None
+
     if t in SHORT_TO_FULL_TABLE:
         full = SHORT_TO_FULL_TABLE[t]
         return full if full in ALLOWED_TABLES else None
@@ -107,17 +230,19 @@ def normalize_table(table: str) -> Optional[str]:
 
 
 def load_targeting_guide() -> str:
-    if not os.path.exists(README_PATH):
-        return ""
-    with open(README_PATH, "r", encoding="utf-8") as f:
-        return f.read()
+    for path in (README_PATH, README_PATH_LEGACY):
+        if os.path.exists(path):
+            with open(path, "r", encoding="utf-8") as f:
+                return f.read()
+    return ""
 
 
 def load_product_mapping() -> str:
-    if not os.path.exists(MAPPING_PATH):
-        return ""
-    with open(MAPPING_PATH, "r", encoding="utf-8") as f:
-        return f.read()
+    for path in (MAPPING_PATH, MAPPING_PATH_LEGACY):
+        if os.path.exists(path):
+            with open(path, "r", encoding="utf-8") as f:
+                return f.read()
+    return ""
 
 
 def get_schema(topic: Optional[str] = None) -> str:
@@ -126,6 +251,8 @@ def get_schema(topic: Optional[str] = None) -> str:
     topic: optional filter e.g. "tables" or "product columns". None = full.
     """
     schema_text = load_tables_schema_text()
+    schema_md = load_schema_reference_markdown()
+    schema_json = load_schema_reference_json_text()
     targeting = load_targeting_guide()
     product = load_product_mapping()
     active_clients_policy = (
@@ -149,10 +276,16 @@ def get_schema(topic: Optional[str] = None) -> str:
             + (targeting or "")
             + "\n\n---\nTables schema (column definitions):\n"
             + (schema_text or "(Not found.)")
+            + ("\n\n---\nSchema reference markdown:\n" + schema_md if schema_md else "")
+            + ("\n\n---\nSchema reference JSON:\n" + schema_json[:12000] if schema_json else "")
             + "\n\n---\n"
             + active_clients_policy
         )
     full = "=== TABLES SCHEMA (column definitions) ===\n" + (schema_text or "(Not found.)")
+    if schema_md:
+        full += "\n\n=== SCHEMA REFERENCE (markdown) ===\n" + schema_md
+    if schema_json:
+        full += "\n\n=== SCHEMA REFERENCE (json) ===\n" + schema_json[:12000]
     full += "\n\n=== TARGETING GUIDE ===\n" + (targeting or "(Not found.)")
     full += "\n\n=== PRODUCT COLUMN REFERENCE ===\n" + (product or "(Not found.)")
     full += "\n\n" + active_clients_policy
@@ -187,6 +320,9 @@ def get_distinct_values(table: str, column: str, where: Optional[str] = None) ->
     sql = f"SELECT DISTINCT {col} FROM {tbl_ref}{where_clause} ORDER BY 1 LIMIT {MAX_ROWS_DISTINCT}"
     try:
         from google.cloud import bigquery
+        creds_error = _ensure_bigquery_credentials_env()
+        if creds_error:
+            return f"BigQuery credentials error: {creds_error}"
         client = bigquery.Client()
         job = client.query(sql)
         rows = list(job.result(max_results=MAX_ROWS_DISTINCT))
@@ -222,7 +358,58 @@ def _cell_to_str(cell: Any) -> str:
 def _extract_sql_tables(sql: str) -> List[str]:
     """Extract table refs used in FROM/JOIN clauses."""
     refs = re.findall(r"(?:from|join)\s+`?([a-zA-Z0-9_.\-]+)`?", sql, flags=re.IGNORECASE)
-    return [r.strip() for r in refs if r and r.strip()]
+    return [_canonicalize_table_ref(r) for r in refs if r and r.strip()]
+
+
+def _extract_cte_names(sql: str) -> set[str]:
+    """
+    Best-effort extraction of CTE aliases from a WITH clause.
+    Example: WITH a AS (...), b AS (...) SELECT ... -> {"a", "b"}.
+    """
+    matches = re.findall(r"(?:with|,)\s*([a-zA-Z_][\w]*)\s+as\s*\(", sql, flags=re.IGNORECASE)
+    return {m.lower() for m in matches if m}
+
+
+def _has_multiple_sql_statements(sql: str) -> bool:
+    """
+    Detect multi-statement SQL by semicolons outside quoted literals.
+    Allows one trailing semicolon in single-statement queries.
+    """
+    s = (sql or "").strip()
+    if not s:
+        return False
+
+    in_single = False
+    in_double = False
+    semicolons_outside_quotes = 0
+    i = 0
+    n = len(s)
+    while i < n:
+        ch = s[i]
+        if ch == "'" and not in_double:
+            # Handle escaped single quote in SQL string literal ('')
+            if in_single and i + 1 < n and s[i + 1] == "'":
+                i += 2
+                continue
+            in_single = not in_single
+        elif ch == '"' and not in_single:
+            in_double = not in_double
+        elif ch == ";" and not in_single and not in_double:
+            semicolons_outside_quotes += 1
+        i += 1
+
+    if semicolons_outside_quotes == 0:
+        return False
+    if semicolons_outside_quotes > 1:
+        return True
+    # Exactly one semicolon: valid only if trailing.
+    return not bool(re.search(r";\s*$", s))
+
+
+def _is_targeting_export_sql(sql: str) -> bool:
+    """Heuristic for targeting/export SQL that expects wider row output."""
+    s = (sql or "").lower()
+    return "sf_clients" in s and "cnt_sfcc_account_id" in s
 
 
 def _sql_hygiene_errors(sql: str) -> List[str]:
@@ -231,17 +418,19 @@ def _sql_hygiene_errors(sql: str) -> List[str]:
     """
     errors: List[str] = []
     # Allow SELECT * only for targeting-export style SQL where wide profile output is expected.
-    is_targeting_export_sql = (
-        "sf_clients" in sql.lower()
-        and "cnt_sfcc_account_id" in sql.lower()
-    )
+    is_targeting_export_sql = _is_targeting_export_sql(sql)
     if re.search(r"select\s+\*", sql, flags=re.IGNORECASE) and not is_targeting_export_sql:
         errors.append("Avoid SELECT *; list explicit columns for stable analyst output.")
     if re.search(r"\bfrom\b", sql, flags=re.IGNORECASE) is None:
         errors.append("SELECT query must include a FROM clause.")
     refs = _extract_sql_tables(sql)
     if refs:
-        not_allowed = [r for r in refs if normalize_table(r) is None and r not in ALLOWED_TABLES]
+        cte_names = _extract_cte_names(sql)
+        not_allowed = [
+            r
+            for r in refs
+            if r.lower() not in cte_names and normalize_table(r) is None and r not in ALLOWED_TABLES
+        ]
         if not_allowed:
             errors.append(
                 "Query references non-allowed tables: "
@@ -255,22 +444,28 @@ def execute_read_only_query(
     sql: str,
     row_limit: Optional[int] = None,
     result_store: Optional[Dict[str, Any]] = None,
+    max_rows_cap: Optional[int] = None,
 ) -> str:
     """
     Execute a read-only SELECT. Returns result summary with CSV data for the agent.
     When result_store is provided and query succeeds, sets result_store["query_result"]
     with {columns, rows, sql, csv} for download.
     """
-    if row_limit is None or row_limit > MAX_ROWS_QUERY:
-        row_limit = MAX_ROWS_QUERY
     sql = sql.strip().rstrip(";").strip()
+    is_targeting_export = _is_targeting_export_sql(sql)
+    effective_cap = int(max_rows_cap) if max_rows_cap is not None else (
+        MAX_ROWS_TARGETING_QUERY if is_targeting_export else MAX_ROWS_QUERY
+    )
+    if row_limit is None or row_limit > effective_cap:
+        row_limit = effective_cap
     starts = sql.lstrip().upper()
     if not (starts.startswith("SELECT") or starts.startswith("WITH")):
         return "Error: only SELECT/CTE statements are allowed (read-only)."
     if any(x in sql.upper() for x in ("INSERT", "UPDATE", "DELETE", "DROP", "CREATE", "ALTER", "TRUNCATE")):
         return "Error: DDL/DML not allowed."
-    if ";" in sql:
+    if _has_multiple_sql_statements(sql):
         return "Error: only one statement allowed (no semicolon)."
+    sql = re.sub(r";+\s*$", "", sql).strip()
     hygiene_errors = _sql_hygiene_errors(sql)
     if hygiene_errors:
         return (
@@ -282,6 +477,9 @@ def execute_read_only_query(
         sql = sql + f" LIMIT {row_limit}"
     try:
         from google.cloud import bigquery
+        creds_error = _ensure_bigquery_credentials_env()
+        if creds_error:
+            return f"Error: BigQuery credentials error: {creds_error}\n\nSQL: {sql}"
         client = bigquery.Client()
         job = client.query(sql)
         result = job.result(max_results=row_limit + 1)
@@ -298,7 +496,12 @@ def execute_read_only_query(
                 "sql": sql,
                 "csv": csv_str,
             }
-        summary = f"Rows returned: {len(rows)} (max {MAX_ROWS_QUERY}). Data:\n\n{csv_str}"
+        summary = f"Rows returned: {len(rows)} (max {effective_cap}). Data:\n\n{csv_str}"
+        if is_targeting_export:
+            summary += (
+                "\n\nDisclaimer: Targeting export preview is capped at 5000 rows per run. "
+                "Use additional filters or chunking for larger audiences."
+            )
         return summary
     except ImportError:
         return f"BigQuery not configured. SQL to run:\n{sql}"
@@ -327,9 +530,16 @@ def execute_final_query(
             "Error: execute_final_query supports SELECT only. "
             "This app does not run CREATE/INSERT/UPDATE/DELETE statements."
         )
-    safe_limit = row_limit if row_limit is not None else MAX_ROWS_FINAL_QUERY
-    safe_limit = min(int(safe_limit), MAX_ROWS_FINAL_QUERY)
-    return execute_read_only_query(sql=sql, row_limit=safe_limit, result_store=result_store)
+    is_targeting_export = _is_targeting_export_sql(sql)
+    max_rows_allowed = MAX_ROWS_TARGETING_QUERY if is_targeting_export else MAX_ROWS_FINAL_QUERY
+    safe_limit = row_limit if row_limit is not None else max_rows_allowed
+    safe_limit = min(int(safe_limit), max_rows_allowed)
+    return execute_read_only_query(
+        sql=sql,
+        row_limit=safe_limit,
+        result_store=result_store,
+        max_rows_cap=max_rows_allowed,
+    )
 
 
 # OpenAI tool definitions for chat.completions.create(tools=...)
@@ -379,12 +589,12 @@ ANALYST_TOOLS = [
         "type": "function",
         "function": {
             "name": "execute_read_only_query",
-            "description": "Execute a read-only SELECT only when you have enough information. Use for validation, row count, or small samples. Prefer get_distinct_values for single-column lookups. Max rows per query is enforced (1000); use for summaries, not full dumps.",
+            "description": "Execute a read-only SELECT only when you have enough information. Use for validation, row count, or small samples. Prefer get_distinct_values for single-column lookups. Max rows per query is enforced (1000 by default; targeting/export queries may return up to 5000).",
             "parameters": {
                 "type": "object",
                 "properties": {
-                    "sql": {"type": "string", "description": "Single SELECT statement. LIMIT will be enforced if missing (max 1000 rows)."},
-                    "row_limit": {"type": "integer", "description": "Max rows to return (default 1000, cannot exceed 1000)."},
+                    "sql": {"type": "string", "description": "Single SELECT statement. LIMIT will be enforced if missing (max 1000 rows by default; up to 5000 for targeting/export SQL)."},
+                    "row_limit": {"type": "integer", "description": "Max rows to return (default 1000; targeting/export SQL can go up to 5000)."},
                 },
                 "required": ["sql"],
             },
@@ -404,7 +614,7 @@ ANALYST_TOOLS = [
                     "sql": {"type": "string", "description": "Single SQL statement to execute."},
                     "row_limit": {
                         "type": "integer",
-                        "description": "For SELECT only: max rows to return (default 2000, cannot exceed 2000).",
+                        "description": "For SELECT only: max rows to return (default 2000 for analytics, up to 5000 for targeting/export SQL).",
                     },
                 },
                 "required": ["sql"],

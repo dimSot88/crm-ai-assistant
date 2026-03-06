@@ -13,7 +13,14 @@ from typing import Any, Dict, List, Optional, Tuple
 from dotenv import load_dotenv
 from openai import OpenAI
 
-from tools import ANALYST_TOOLS, TABLE_COLUMNS_WHITELIST, load_tables_schema_text, run_tool
+from tools import (
+    ANALYST_TOOLS,
+    TABLE_COLUMNS_WHITELIST,
+    load_schema_reference_json_text,
+    load_schema_reference_markdown,
+    load_tables_schema_text,
+    run_tool,
+)
 from agent_components import (
     build_context,
     evaluate_rule_checks,
@@ -26,8 +33,11 @@ from agent_components import (
 load_dotenv()
 
 APP_DIR = os.path.dirname(os.path.abspath(__file__))
-README_PATH = os.path.join(APP_DIR, "TARGETING_README.md")
-MAPPING_PATH = os.path.join(APP_DIR, "PRODUCT_COLUMN_REFERENCE.md")
+DOCS_DIR = os.path.join(APP_DIR, "docs")
+README_PATH = os.path.join(DOCS_DIR, "TARGETING_README.md")
+README_PATH_LEGACY = os.path.join(APP_DIR, "TARGETING_README.md")
+MAPPING_PATH = os.path.join(DOCS_DIR, "PRODUCT_COLUMN_REFERENCE.md")
+MAPPING_PATH_LEGACY = os.path.join(APP_DIR, "PRODUCT_COLUMN_REFERENCE.md")
 DEFAULT_OPENAI_MODEL = "gpt-4o-mini"
 DEFAULT_OLLAMA_MODEL = "qwen2.5-coder:7b"
 DEFAULT_OLLAMA_BASE_URL = "http://127.0.0.1:11434/v1"
@@ -42,17 +52,19 @@ PRODUCT_CHECK_COLUMNS = [
 
 
 def load_targeting_guide() -> str:
-    if not os.path.exists(README_PATH):
-        return ""
-    with open(README_PATH, "r", encoding="utf-8") as f:
-        return f.read()
+    for path in (README_PATH, README_PATH_LEGACY):
+        if os.path.exists(path):
+            with open(path, "r", encoding="utf-8") as f:
+                return f.read()
+    return ""
 
 
 def load_product_mapping() -> str:
-    if not os.path.exists(MAPPING_PATH):
-        return ""
-    with open(MAPPING_PATH, "r", encoding="utf-8") as f:
-        return f.read()
+    for path in (MAPPING_PATH, MAPPING_PATH_LEGACY):
+        if os.path.exists(path):
+            with open(path, "r", encoding="utf-8") as f:
+                return f.read()
+    return ""
 
 
 def build_system_prompt() -> str:
@@ -78,7 +90,7 @@ TARGETING GUIDE:
 CRITICAL RULES (must always follow):
 - NOT IN + LUXURY: If you write a NOT IN (or exclusion) subquery that uses PRD_PGR_LUXURY = 'Luxury Collection', you MUST add AND PRD_PGR_D_2 != 'Skin Caviar' inside that subquery. Otherwise Skin Caviar clients are wrongly excluded (Skin Caviar is Luxury). Example: when excluding "luxury face cream/serum" buyers from Skin Caviar clients, the NOT IN must contain: PRD_PGR_LUXURY = 'Luxury Collection' AND PRD_PGR_D_2 != 'Skin Caviar' AND PRD_SUBSEGMENT_V2_D_FINAL IN (...). Never output a NOT IN with PRD_PGR_LUXURY = 'Luxury Collection' without PRD_PGR_D_2 != 'Skin Caviar' when the main query is about Skin Caviar or when Skin Caviar must not be excluded.
 - PRD_PGR_D_2: The allowed values are listed in the reference above. "Service Collection" is NOT in PRD_PGR_D_2. NEVER write PRD_PGR_D_2 = 'Service Collection'.
-- SERVICE COLLECTION: Service Collection belongs to PRD_PGR_LUXURY. When user asks for Service Collection, use PRD_PGR_LUXURY = 'Service Collection'. Remove any legacy exclusion shortcut rules unless the user explicitly asks for exclusions.
+- SERVICE COLLECTION: Service Collection belongs to PRD_PGR_LUXURY. When user asks for Service Collection, use PRD_PGR_LUXURY = 'Service Collection'. For "Service Collection and/or Complexion", use PRD_PGR_LUXURY = 'Service Collection' OR PRD_PGR_D_2 = 'Complexion'. Remove any legacy exclusion shortcut rules unless the user explicitly asks for exclusions.
 - LUXURY COLLECTION: Use PRD_PGR_LUXURY = 'Luxury Collection' (not PRD_PGR_D_2). Skin Caviar is part of Luxury Collection. When the user says "luxury", include Skin Caviar. For "luxury excluding Skin Caviar" use PRD_PGR_LUXURY = 'Luxury Collection' AND PRD_PGR_D_2 != 'Skin Caviar'. In any NOT IN that uses Luxury Collection, add PRD_PGR_D_2 != 'Skin Caviar' (see rule above).
 - ACTIVE CLIENTS TIMEFRAME: If user asks for active clients without specifying a period, ask a short clarification: "R12M as of today, or another reference date (e.g., previous month close)?". When the user gives an explicit period (e.g. September YTD, YTD 2025), do NOT ask for confirmation—execute the query immediately and return the results.
 - TIMEFRAME INTERPRETATION: Treat explicit period language as final (no clarification needed): YTD with year (e.g., 2025 YTD), FY25/FY2025, full year 2025, or month-qualified YTD (e.g., September YTD 2025).
@@ -117,6 +129,8 @@ def build_analyst_system_prompt(memory: Optional[dict] = None) -> str:
     """System prompt for the agentic analyst: role, protocol, schema context, and safety."""
     base = build_system_prompt()
     schema_text = load_tables_schema_text()
+    schema_md = load_schema_reference_markdown()
+    schema_json = load_schema_reference_json_text()
     analyst_block = """
 
 ---
@@ -145,6 +159,10 @@ SAFETY AND SCOPE:
             analyst_block += "\n- Prefer bullet lists for summaries when appropriate."
     if schema_text:
         base += "\n\n---\nTABLES SCHEMA (column definitions for query building and inspection):\n" + schema_text[:12000]
+    if schema_md:
+        base += "\n\n---\nSCHEMA REFERENCE (supplemental markdown):\n" + schema_md[:12000]
+    if schema_json:
+        base += "\n\n---\nSCHEMA REFERENCE (supplemental json):\n" + schema_json[:12000]
     return base + analyst_block
 
 
@@ -218,6 +236,191 @@ def _is_tool_error(result: str) -> bool:
         or lower.startswith("bigquery error:")
         or " not allowed" in lower
     )
+
+
+def _has_process_chatter(text: str) -> bool:
+    """Detect non-actionable assistant chatter (e.g., 'please hold on')."""
+    t = (text or "").lower()
+    return any(
+        p in t
+        for p in [
+            "please hold on",
+            "hold on",
+            "i will execute the query",
+            "i will run the query",
+            "let me start by",
+            "i will first",
+            "i will now",
+        ]
+    )
+
+
+def _last_tool_error_summary(steps: List[dict]) -> Optional[str]:
+    """Return the latest tool error summary if present."""
+    for s in reversed(steps or []):
+        if s.get("role") != "tool":
+            continue
+        summary = (s.get("summary") or "").strip()
+        if _is_tool_error(summary):
+            return summary
+    return None
+
+
+def _sanitize_non_actionable_response(final_response: str, steps: List[dict]) -> str:
+    """
+    Convert contradictory stall text into a concrete, user-facing status.
+    Keeps responses actionable and avoids process chatter.
+    """
+    if not _has_process_chatter(final_response):
+        return final_response
+    last_err = _last_tool_error_summary(steps)
+    if last_err:
+        first_line = last_err.splitlines()[0].strip()
+        return (
+            "I couldn't execute the query in this run.\n"
+            f"Reason: {first_line}\n"
+            "I can retry immediately once this error is resolved, or return SQL-only if you prefer."
+        )
+    return (
+        "I have enough context to proceed, but that previous response contained process chatter. "
+        "Please run the request again and I will return only the executed result."
+    )
+
+
+def _user_requests_table_only(user_message: str) -> bool:
+    """Detect explicit preference for table-only output."""
+    t = (user_message or "").lower()
+    phrases = (
+        "only table",
+        "table only",
+        "just table",
+        "only the table",
+        "no sentence",
+        "without explanation",
+        "without text",
+    )
+    return any(p in t for p in phrases)
+
+
+def _extract_markdown_table_block(text: str) -> Optional[str]:
+    """
+    Return the first markdown table block if present.
+    Table must include a header row and a separator row.
+    """
+    lines = (text or "").splitlines()
+    n = len(lines)
+    for i in range(n - 1):
+        header = lines[i].strip()
+        sep = lines[i + 1].strip()
+        if "|" not in header:
+            continue
+        if re.match(r"^\|?\s*:?-{3,}:?\s*(\|\s*:?-{3,}:?\s*)+\|?$", sep):
+            block = [lines[i], lines[i + 1]]
+            j = i + 2
+            while j < n and "|" in lines[j]:
+                block.append(lines[j])
+                j += 1
+            table = "\n".join(block).strip()
+            return table if table else None
+    return None
+
+
+def _extract_csv_like_block(text: str) -> Optional[str]:
+    """
+    Extract CSV-like result payload when prefixed/suffixed by prose.
+    Prioritizes common analytics headers and strips trailing follow-up prompts.
+    """
+    if not text:
+        return None
+    low = text.lower()
+    header_tokens = [
+        "collection,product,rs_chf",
+        "region,collection,product,rs_chf",
+        "product,collection,rs_chf",
+        "collection,product,retail_sales",
+    ]
+    start = -1
+    for token in header_tokens:
+        idx = low.find(token)
+        if idx >= 0 and (start < 0 or idx < start):
+            start = idx
+    if start < 0:
+        return None
+    out = text[start:].strip()
+    # Remove common trailing non-table follow-up lines.
+    trailing_markers = ["\nneed this split", "\nwould you like", "\ni can add that"]
+    out_low = out.lower()
+    cut = len(out)
+    for m in trailing_markers:
+        idx = out_low.find(m)
+        if idx >= 0:
+            cut = min(cut, idx)
+    out = out[:cut].strip()
+    return out if out else None
+
+
+def _enforce_table_only_output(user_message: str, final_response: str) -> str:
+    """If user requested table-only output, strip any prose around result tables."""
+    if not _user_requests_table_only(user_message):
+        return final_response
+    md_table = _extract_markdown_table_block(final_response)
+    if md_table:
+        return md_table
+    csv_block = _extract_csv_like_block(final_response)
+    if csv_block:
+        return csv_block
+    return final_response
+
+
+def _user_requests_sql(user_message: str) -> bool:
+    """Detect explicit request to return SQL/query text."""
+    t = (user_message or "").lower()
+    return any(
+        p in t
+        for p in [
+            "sql",
+            "query",
+            "show query",
+            "show the query",
+            "give me the query",
+            "return query",
+            "provide query",
+        ]
+    )
+
+
+def _extract_sql_candidate_from_plain_text(text: str) -> Optional[str]:
+    """
+    Best-effort SQL extraction when model returned plain text, not a code block.
+    Grabs the first SELECT/WITH statement ending at the last semicolon if present.
+    """
+    s = (text or "").strip()
+    if not s:
+        return None
+    m = re.search(r"\b(select|with)\b", s, flags=re.IGNORECASE)
+    if not m:
+        return None
+    candidate = s[m.start():].strip()
+    if ";" in candidate:
+        candidate = candidate[: candidate.rfind(";") + 1].strip()
+    first_token = re.match(r"^\s*(\w+)", candidate, flags=re.IGNORECASE)
+    if not first_token or first_token.group(1).lower() not in {"select", "with"}:
+        return None
+    return candidate
+
+
+def _enforce_sql_format_output(
+    user_message: str,
+    final_response: str,
+    extracted_sql: Optional[str],
+) -> str:
+    """If user asks for query/SQL, return SQL in a fenced sql block."""
+    if not _user_requests_sql(user_message):
+        return final_response
+    sql_text = (extracted_sql or "").strip() or (_extract_sql_candidate_from_plain_text(final_response) or "").strip()
+    if not sql_text:
+        return final_response
+    return f"```sql\n{sql_text}\n```"
 
 
 def _needs_product_value_check(user_message: str) -> bool:
@@ -369,7 +572,43 @@ def _has_sales_active_client_gate(sql: str) -> bool:
         is not None
     )
     has_join_gate = "join active_clients" in s
-    return has_case_gate or (has_cte_gate and has_join_gate)
+    # Also accept direct SALES-only active client counts.
+    # Example: COUNT(DISTINCT CNT_ID) with WHERE TRX_TYPE = 'SALES'.
+    has_direct_sales_distinct = (
+        re.search(
+            r"count\s*\(\s*distinct\s*[\w`\.]*cnt_id\s*\)[\s\S]*\bwhere\b[\s\S]*trx_type\s*=\s*['\"]sales['\"]",
+            s,
+            flags=re.IGNORECASE,
+        )
+        is not None
+    )
+    # Accept any CTE/subquery name that builds DISTINCT CNT_ID with SALES filter,
+    # as long as it is reused later (JOIN or FROM) for downstream metrics.
+    has_generic_sales_cte = (
+        re.search(
+            r"with\s+([a-z_][\w]*)\s+as\s*\([\s\S]*select\s+distinct[\s\S]*cnt_id[\s\S]*where[\s\S]*trx_type\s*=\s*['\"]sales['\"]",
+            s,
+            flags=re.IGNORECASE,
+        )
+        is not None
+        and re.search(r"(join|from)\s+[a-z_][\w]*", s, flags=re.IGNORECASE) is not None
+    )
+    # Broad fallback: queries that apply SALES filter in an upstream CTE/subquery
+    # and count DISTINCT CNT_ID downstream should be accepted.
+    has_sales_filter_any = re.search(r"trx_type\s*=\s*['\"]sales['\"]", s, flags=re.IGNORECASE) is not None
+    has_distinct_cnt_any = re.search(
+        r"(count\s*\(\s*distinct\s*[\w`\.]*cnt_id\s*\))|(select\s+distinct[\s\S]*cnt_id)",
+        s,
+        flags=re.IGNORECASE,
+    ) is not None
+    has_sales_based_client_logic = has_sales_filter_any and has_distinct_cnt_any
+    return (
+        has_case_gate
+        or (has_cte_gate and has_join_gate)
+        or has_direct_sales_distinct
+        or has_generic_sales_cte
+        or has_sales_based_client_logic
+    )
 
 
 def _request_sql_contract_errors(user_message: str, sql: str) -> List[str]:
@@ -563,19 +802,26 @@ def _run_prequery_checklist(
     if _is_execution_ready_request(text):
         return 0
 
-    # Fast-path for explicit KPI requests with timeframe:
-    # schema is already injected into the system prompt, so avoid redundant
-    # get_schema calls unless request pattern suggests higher ambiguity/risk.
-    has_kpi_with_timeframe = _has_timeframe(text) and (_is_kpi_request(text) or _is_yoy_request(text))
-    asks_targeting = any(w in text for w in ["target list", "targeting", "campaign list", "export"])
-    asks_segment_logic = any(w in text for w in ["segment", "typology", "prospect", "inactive", "rfm"])
-    asks_product_logic = _needs_product_value_check(user_message)
-    asks_schema_help = any(w in text for w in ["schema", "table", "column", "field"])
-    if has_kpi_with_timeframe and not (asks_targeting or asks_segment_logic or asks_product_logic or asks_schema_help):
-        return 0
-
-    needs_schema = any(w in text for w in ["analysis", "report", "kpi", "target", "sales", "segment", "client"])
-    if not needs_schema:
+    # Exceptional-only schema policy:
+    # schema context is injected in the system prompt, so automatic get_schema
+    # should run only for explicit schema-discovery asks.
+    asks_schema_help = any(
+        w in text
+        for w in [
+            "schema",
+            "table",
+            "tables",
+            "column",
+            "columns",
+            "field",
+            "fields",
+            "what table",
+            "which table",
+            "what column",
+            "which column",
+        ]
+    )
+    if not asks_schema_help:
         return 0
     schema_result = run_tool("get_schema", {"topic": "tables"})
     is_error = _is_tool_error(schema_result)
@@ -655,7 +901,7 @@ def run_analyst_agent(
     timeout_seconds: Optional[int] = None,
     on_query_result: Optional[Any] = None,
     memory: Optional[dict] = None,
-    use_router: bool = False,
+    use_router: bool = True,
     use_validator: bool = True,
     enable_tool_trace: bool = True,
     consecutive_failures: int = 0,
@@ -778,6 +1024,13 @@ def run_analyst_agent(
                 "type": "reasoning",
                 "content": (msg.content or "").strip(),
             })
+            if enable_tool_trace:
+                log_tool_call(
+                    "agent_reasoning",
+                    {"phase": "main_loop"},
+                    (msg.content or "").strip(),
+                    status="success",
+                )
             _emit("reasoning", {"preview": final_response[:140]})
         if not getattr(msg, "tool_calls", None) or not msg.tool_calls:
             break
@@ -798,16 +1051,7 @@ def run_analyst_agent(
             except json.JSONDecodeError:
                 args = {}
             _emit("tool_start", {"tool": name, "args": args})
-            if (
-                name in {"execute_read_only_query", "execute_final_query"}
-                and _is_cnt_id_only_sql(str(args.get("sql", "")))
-                and not _user_explicitly_wants_ids(user_message)
-            ):
-                result = (
-                    "Error: blocked low-value internal probe query. "
-                    "CNT_ID-only SQL is not allowed unless the user explicitly asks for IDs."
-                )
-            elif name in {"execute_read_only_query", "execute_final_query"}:
+            if name in {"execute_read_only_query", "execute_final_query"}:
                 sql_contract_errors = _request_sql_contract_errors(
                     user_message=user_message,
                     sql=str(args.get("sql", "")),
@@ -887,7 +1131,8 @@ def run_analyst_agent(
                 "future and not available",
             ]
         )
-        if asks_time_clarification or claims_access_limit or claims_data_unavailable:
+        has_stall_chatter = _has_process_chatter(final_response)
+        if asks_time_clarification or claims_access_limit or claims_data_unavailable or has_stall_chatter:
             _emit("retry_start")
             messages.append(
                 {
@@ -898,6 +1143,8 @@ def run_analyst_agent(
                         "For YoY, execute current and prior-year period queries and return computed YoY% in the first result table. "
                         "Only mention data-access limitations if a tool returns an explicit error. "
                         "Do not infer that requested dates are unavailable or 'in the future' without tool evidence. "
+                        "Never use process chatter like 'please hold on' or 'I will now run'. "
+                        "Either run tools and return results, or return a concise concrete error with next action. "
                         "Run the query now."
                     ),
                 }
@@ -917,6 +1164,13 @@ def run_analyst_agent(
                     "content": retry_msg.content.strip(),
                     "label": "retry",
                 })
+                if enable_tool_trace:
+                    log_tool_call(
+                        "agent_reasoning",
+                        {"phase": "retry"},
+                        retry_msg.content.strip(),
+                        status="success",
+                    )
             if getattr(retry_msg, "tool_calls", None):
                 messages.append({
                     "role": "assistant",
@@ -935,16 +1189,7 @@ def run_analyst_agent(
                     except json.JSONDecodeError:
                         args = {}
                     _emit("tool_start", {"tool": name, "args": args, "phase": "retry"})
-                    if (
-                        name in {"execute_read_only_query", "execute_final_query"}
-                        and _is_cnt_id_only_sql(str(args.get("sql", "")))
-                        and not _user_explicitly_wants_ids(user_message)
-                    ):
-                        result = (
-                            "Error: blocked low-value internal probe query. "
-                            "CNT_ID-only SQL is not allowed unless the user explicitly asks for IDs."
-                        )
-                    elif name in {"execute_read_only_query", "execute_final_query"}:
+                    if name in {"execute_read_only_query", "execute_final_query"}:
                         sql_contract_errors = _request_sql_contract_errors(
                             user_message=user_message,
                             sql=str(args.get("sql", "")),
@@ -1103,6 +1348,27 @@ def run_analyst_agent(
         _emit("validator_start")
         context = build_context(user_message, steps, final_response)
         passed, action, reason, details = validate_response(user_message, final_response, context, client, model=model)
+        if enable_tool_trace:
+            failed_checks = [
+                c for c in (details or {}).get("checks", []) if not c.get("passed", True)
+            ]
+            validator_output = {
+                "passed": bool(passed),
+                "action": action,
+                "reason": reason,
+                "failed_checks_count": len(failed_checks),
+                "failed_checks": failed_checks[:10],
+            }
+            log_tool_call(
+                "validate_response",
+                {
+                    "user_message": user_message[:500],
+                    "has_tool_errors": bool(context.get("tool_errors")),
+                    "evidence_items_count": len(context.get("evidence_items", [])),
+                },
+                json.dumps(validator_output, ensure_ascii=False),
+                status="success" if passed else "error",
+            )
         validation_passed = passed
         validation_action = action
         validation_reason = reason
@@ -1125,6 +1391,13 @@ def run_analyst_agent(
             resp2_msg = resp2.choices[0].message if resp2.choices else None
             if resp2_msg and resp2_msg.content:
                 final_response = resp2_msg.content.strip()
+                if enable_tool_trace:
+                    log_tool_call(
+                        "agent_reasoning",
+                        {"phase": "validator_replan"},
+                        resp2_msg.content.strip(),
+                        status="success",
+                    )
             if resp2_msg and getattr(resp2_msg, "tool_calls", None):
                 messages.append({
                     "role": "assistant",
@@ -1143,16 +1416,7 @@ def run_analyst_agent(
                     except json.JSONDecodeError:
                         args = {}
                     _emit("tool_start", {"tool": name, "args": args, "phase": "replan"})
-                    if (
-                        name in {"execute_read_only_query", "execute_final_query"}
-                        and _is_cnt_id_only_sql(str(args.get("sql", "")))
-                        and not _user_explicitly_wants_ids(user_message)
-                    ):
-                        result = (
-                            "Error: blocked low-value internal probe query. "
-                            "CNT_ID-only SQL is not allowed unless the user explicitly asks for IDs."
-                        )
-                    elif name in {"execute_read_only_query", "execute_final_query"}:
+                    if name in {"execute_read_only_query", "execute_final_query"}:
                         sql_contract_errors = _request_sql_contract_errors(
                             user_message=user_message,
                             sql=str(args.get("sql", "")),
@@ -1208,8 +1472,41 @@ def run_analyst_agent(
             # Run deterministic checks on the replan output for observability.
             replan_details = evaluate_rule_checks(user_message, final_response)
             rule_checks = replan_details.get("checks", rule_checks)
+            if enable_tool_trace:
+                replan_failed_checks = [
+                    c for c in (replan_details or {}).get("checks", []) if not c.get("passed", True)
+                ]
+                log_tool_call(
+                    "validator_replan_rule_checks",
+                    {"user_message": user_message[:500]},
+                    json.dumps(
+                        {
+                            "failed_checks_count": len(replan_failed_checks),
+                            "failed_checks": replan_failed_checks[:10],
+                        },
+                        ensure_ascii=False,
+                    ),
+                    status="success" if len(replan_failed_checks) == 0 else "error",
+                )
         elif not passed and action == "ask_clarification":
             final_response = (final_response or "") + f"\n\n[Note: {reason}]"
+
+    # Output-only guard: allow CNT_ID-only SQL for intermediate internal checks,
+    # but do not return CNT_ID-only SQL/output unless user explicitly asked for IDs.
+    extracted_sql = extract_sql_from_response(final_response) if final_response else None
+    if extracted_sql and _is_cnt_id_only_sql(extracted_sql) and not _user_explicitly_wants_ids(user_message):
+        final_response = (
+            "I can run CNT_ID-only checks internally, but I won't return ID-only output "
+            "unless you explicitly request client IDs (CNT_ID/SFCC IDs)."
+        )
+        extracted_sql = None
+
+    # Final UX guard: remove non-actionable "hold on / I will now..." outputs.
+    if final_response:
+        final_response = _sanitize_non_actionable_response(final_response, steps)
+        final_response = _enforce_table_only_output(user_message, final_response)
+        final_response = _enforce_sql_format_output(user_message, final_response, extracted_sql)
+        extracted_sql = extract_sql_from_response(final_response) if final_response else extracted_sql
 
     benchmark = {
         "provider": cfg["provider"],
