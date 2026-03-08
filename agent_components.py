@@ -20,6 +20,7 @@ def log_tool_call(
     output: str,
     status: str = "success",
     trace_path: Optional[str] = None,
+    latency_ms: Optional[float] = None,
 ) -> None:
     """Persist tool call for audit. Appends one JSON line per call."""
     path = trace_path or TOOL_TRACE_PATH
@@ -37,6 +38,8 @@ def log_tool_call(
             "timestamp_unix_ms": int(now_utc.timestamp() * 1000),
             "status": status,
         }
+        if latency_ms is not None:
+            entry["latency_ms"] = round(float(latency_ms), 2)
         with open(path, "a", encoding="utf-8") as f:
             f.write(json.dumps(entry, ensure_ascii=False) + "\n")
     except Exception:

@@ -9,8 +9,13 @@ if str(ROOT) not in sys.path:
 from engine import (
     _build_fixed_targeting_output_sql,
     _build_compact_targeting_hint,
+    _coherence_guard_response,
+    _enforce_business_friendly_output,
+    _enforce_table_only_output,
+    _ensure_targeting_security_notice,
     _is_client_list_sql,
     _is_sizing_sql,
+    _needs_product_value_check,
     _normalize_sql_signature,
     _request_sql_contract_errors,
     _sql_preflight_errors,
@@ -34,6 +39,82 @@ class EngineGuardrailsTests(unittest.TestCase):
         self.assertFalse(
             any("Active clients must be derived" in e for e in errors),
             msg=f"Unexpected active-client contract block: {errors}",
+        )
+        self.assertFalse(
+            any("captured only" in e.lower() for e in errors),
+            msg=f"Unexpected captured-only block for prospect branch: {errors}",
+        )
+
+    def test_active_clients_contract_requires_captured_filter(self):
+        user = "active clients by region for 2025"
+        sql = (
+            "SELECT STR_REGION, COUNT(DISTINCT CNT_ID) AS active_clients "
+            "FROM lpg_dwh_prod.TRANS_ALL "
+            "WHERE TRX_TYPE = 'SALES' "
+            "GROUP BY STR_REGION"
+        )
+        errors = _request_sql_contract_errors(user, sql)
+        self.assertTrue(
+            any("captured only" in e.lower() for e in errors),
+            msg=f"Expected captured-only active client guardrail, got: {errors}",
+        )
+
+    def test_acs_rejects_captured_numerator_not_scoped_to_active_clients(self):
+        user = "ACS for 2025 by region"
+        sql = (
+            "WITH base_trans AS ("
+            " SELECT CNT_ID, TRX_TYPE, TRX_CNT_CAPTURED, TRX_SALES_AMOUNT_CHF, STR_REGION "
+            " FROM some_table ), "
+            "active_clients_region AS ("
+            " SELECT STR_REGION, CNT_ID FROM base_trans WHERE TRX_TYPE = 'SALES' GROUP BY STR_REGION, CNT_ID), "
+            "captured_spend_region AS ("
+            " SELECT STR_REGION, CNT_ID, SUM(TRX_SALES_AMOUNT_CHF) AS CRS_CHF "
+            " FROM base_trans WHERE TRX_CNT_CAPTURED = 'Captured' GROUP BY STR_REGION, CNT_ID ) "
+            "SELECT a.STR_REGION, SAFE_DIVIDE(SUM(c.CRS_CHF), COUNT(DISTINCT a.CNT_ID)) AS ACS_CHF "
+            "FROM active_clients_region a LEFT JOIN captured_spend_region c "
+            "ON a.STR_REGION = c.STR_REGION AND a.CNT_ID = c.CNT_ID "
+            "GROUP BY a.STR_REGION"
+        )
+        errors = _request_sql_contract_errors(user, sql)
+        self.assertTrue(
+            any("numerator must be crs of active clients" in e.lower() for e in errors),
+            msg=f"Expected active-scoped numerator error, got: {errors}",
+        )
+
+    def test_acs_accepts_captured_numerator_scoped_to_active_clients(self):
+        user = "ACS for 2025 by region"
+        sql = (
+            "WITH active_clients AS ("
+            " SELECT DISTINCT CNT_ID, STR_REGION FROM some_table "
+            " WHERE TRX_TYPE = 'SALES' AND TRX_CNT_CAPTURED = 'Captured'), "
+            "captured_active AS ("
+            " SELECT b.STR_REGION, b.CNT_ID, SUM(b.TRX_SALES_AMOUNT_CHF) AS CRS_CHF "
+            " FROM some_table b "
+            " JOIN active_clients a ON b.CNT_ID = a.CNT_ID AND b.STR_REGION = a.STR_REGION "
+            " WHERE b.TRX_CNT_CAPTURED = 'Captured' GROUP BY b.STR_REGION, b.CNT_ID ) "
+            "SELECT STR_REGION, SAFE_DIVIDE(SUM(CRS_CHF), COUNT(DISTINCT CNT_ID)) AS ACS "
+            "FROM captured_active GROUP BY STR_REGION"
+        )
+        errors = _request_sql_contract_errors(user, sql)
+        self.assertFalse(
+            any("numerator must be crs of active clients" in e.lower() for e in errors),
+            msg=f"Unexpected scoped numerator error: {errors}",
+        )
+
+    def test_acs_accepts_active_base_scoping_pattern(self):
+        user = "active clients, crs, acs and atv for 2025 per region"
+        sql = (
+            "WITH tx AS (SELECT STR_REGION, CNT_ID, TRX_TYPE, TRX_CNT_CAPTURED, TRX_SALES_AMOUNT_CHF FROM x), "
+            "active_base AS (SELECT DISTINCT STR_REGION, CNT_ID FROM tx WHERE TRX_TYPE='SALES' AND TRX_CNT_CAPTURED='Captured'), "
+            "crs_active AS (SELECT t.STR_REGION, SUM(t.TRX_SALES_AMOUNT_CHF) AS CRS "
+            "FROM tx t JOIN active_base a ON t.STR_REGION=a.STR_REGION AND t.CNT_ID=a.CNT_ID "
+            "WHERE t.TRX_CNT_CAPTURED='Captured' GROUP BY t.STR_REGION) "
+            "SELECT STR_REGION, CRS FROM crs_active"
+        )
+        errors = _request_sql_contract_errors(user, sql)
+        self.assertFalse(
+            any("scoped to active clients" in e.lower() for e in errors),
+            msg=f"Unexpected false-positive active scoping error: {errors}",
         )
 
     def test_sql_preflight_flags_unqualified_prd_columns_in_trans_scope(self):
@@ -97,6 +178,61 @@ class EngineGuardrailsTests(unittest.TestCase):
         self.assertIn("dim_cnt_contacts", low)
         self.assertIn("sf_clients", low)
         self.assertIn("where cnt_sfcc_account_id is not null", low)
+
+    def test_enforce_table_output_converts_pipe_bullets(self):
+        response = (
+            "Here are 2025 ACS, ATV, and CRS per region (CHF):\n\n"
+            "Region | CRS | ACS | ATV\n"
+            "- APAC | 10 | 2 | 3\n"
+            "- EMEA | 11 | 2.2 | 3.1"
+        )
+        out = _enforce_table_only_output("show kpis by region", response)
+        self.assertIn("| Region | CRS | ACS | ATV |", out)
+        self.assertIn("| APAC | 10 | 2 | 3 |", out)
+
+    def test_enforce_table_output_keeps_plain_text_when_no_rows(self):
+        response = "Before I proceed, please confirm your timeframe."
+        out = _enforce_table_only_output("help me", response)
+        self.assertEqual(out, response)
+
+    def test_coherence_guard_blocks_abusive_off_topic_input(self):
+        out = _coherence_guard_response("go fuck your self")
+        self.assertIsNotNone(out)
+        self.assertIn("CRM analytics", out)
+
+    def test_coherence_guard_allows_valid_analytics_input(self):
+        out = _coherence_guard_response("active clients by region for 2025")
+        self.assertIsNone(out)
+
+    def test_business_friendly_output_strips_technical_details(self):
+        response = (
+            "Table: lpg_dwh_prod.PRODUCTS_ALL_LP\n"
+            "Key columns: PRD_ID, PRD_PGR_D_2\n"
+            "This table stores product hierarchy for CRM reporting."
+        )
+        out = _enforce_business_friendly_output("give a short description of product table", response)
+        self.assertNotIn("lpg_dwh_prod.PRODUCTS_ALL_LP", out)
+        self.assertNotIn("PRD_ID", out)
+        self.assertIn("CRM reporting", out)
+
+    def test_product_value_check_does_not_trigger_on_hierarchy_mapping_question(self):
+        self.assertFalse(
+            _needs_product_value_check("which collections belong to luxury tiers"),
+            msg="Hierarchy/mapping questions should not require exact product clarification.",
+        )
+
+    def test_product_value_check_uses_token_match_for_rs_not_substring(self):
+        self.assertFalse(
+            _needs_product_value_check("explain tiers and collections"),
+            msg="Substring like 'tiers' must not trigger RS KPI cue.",
+        )
+
+    def test_targeting_security_notice_is_added_once(self):
+        base = "I prepared the requested audience sizing."
+        out = _ensure_targeting_security_notice(base)
+        self.assertIn("client-level targeting export is currently disabled in chat", out.lower())
+        out2 = _ensure_targeting_security_notice(out)
+        self.assertEqual(out, out2)
 
 
 if __name__ == "__main__":

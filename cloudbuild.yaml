@@ -1,0 +1,41 @@
+steps:
+  - name: gcr.io/cloud-builders/docker
+    args:
+      - build
+      - -t
+      - ${_IMAGE}
+      - .
+
+  - name: gcr.io/cloud-builders/docker
+    args:
+      - push
+      - ${_IMAGE}
+
+  - name: gcr.io/google.com/cloudsdktool/cloud-sdk
+    entrypoint: gcloud
+    args:
+      - run
+      - deploy
+      - ${_SERVICE_NAME}
+      - --image
+      - ${_IMAGE}
+      - --region
+      - ${_REGION}
+      - --platform
+      - managed
+      - --allow-unauthenticated
+      - --port
+      - "8080"
+      - --set-env-vars
+      - APP_PASSWORD=lpai2026
+      - --set-secrets
+      - OPENAI_API_KEY=${_OPENAI_API_SECRET}:latest
+
+images:
+  - ${_IMAGE}
+
+substitutions:
+  _SERVICE_NAME: crm-ai-analyst
+  _REGION: europe-west6
+  _IMAGE: europe-west6-docker.pkg.dev/analytics-cloud-358904/gcf-artifacts/crm-ai-analyst:latest
+  _OPENAI_API_SECRET: openai-api-key

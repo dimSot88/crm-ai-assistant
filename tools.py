@@ -6,6 +6,7 @@ import io
 import json
 import os
 import re
+import time
 from typing import Any, Dict, List, Optional
 
 APP_DIR = os.path.dirname(os.path.abspath(__file__))
@@ -51,6 +52,11 @@ MAX_ROWS_DISTINCT = 500   # get_distinct_values
 MAX_ROWS_QUERY = 1000     # execute_read_only_query (max rows per SELECT)
 MAX_ROWS_FINAL_QUERY = 2000  # execute_final_query read cap when SELECT
 MAX_ROWS_TARGETING_QUERY = 5000  # targeting/export queries can return more rows
+DISTINCT_CACHE_TTL_SECONDS = 300
+SCHEMA_CACHE_TTL_SECONDS = 300
+
+_SCHEMA_CACHE: Dict[str, Any] = {}
+_DISTINCT_CACHE: Dict[str, Any] = {}
 
 
 def _canonicalize_table_ref(table: str) -> str:
@@ -245,11 +251,39 @@ def load_product_mapping() -> str:
     return ""
 
 
+def _cache_get(store: Dict[str, Any], key: str, ttl_seconds: int) -> Optional[Any]:
+    item = store.get(key)
+    if not item:
+        return None
+    if (time.time() - float(item.get("ts", 0))) > ttl_seconds:
+        store.pop(key, None)
+        return None
+    return item.get("value")
+
+
+def _cache_set(store: Dict[str, Any], key: str, value: Any) -> None:
+    store[key] = {"ts": time.time(), "value": value}
+
+
+def _summarize_rows(columns: List[str], rows: List[tuple], sample_limit: int = 15) -> str:
+    preview_rows = rows[:sample_limit]
+    preview_csv = _rows_to_csv(columns, preview_rows)
+    return (
+        f"Columns: {', '.join(columns)}\n"
+        f"Rows returned: {len(rows)}\n"
+        f"Sample rows ({len(preview_rows)}):\n{preview_csv}"
+    )
+
+
 def get_schema(topic: Optional[str] = None) -> str:
     """
     Return schema and reference content for the agent.
     topic: optional filter e.g. "tables" or "product columns". None = full.
     """
+    cache_key = f"schema::{(topic or '').strip().lower()}"
+    cached = _cache_get(_SCHEMA_CACHE, cache_key, SCHEMA_CACHE_TTL_SECONDS)
+    if cached:
+        return cached
     schema_text = load_tables_schema_text()
     schema_md = load_schema_reference_markdown()
     schema_json = load_schema_reference_json_text()
@@ -263,15 +297,17 @@ def get_schema(topic: Optional[str] = None) -> str:
         "- For segment joins, apply: reference_date BETWEEN START_DT AND END_DT, where reference_date = period_end_date when period is specified, else CURRENT_DATE()."
     )
     if topic and topic.strip().lower() == "product columns":
-        return (
+        out = (
             (product or "(Product column reference not found.)")
             + "\n\n---\nTables schema (excerpt):\n"
             + (schema_text[:8000] if schema_text else "")
             + "\n\n---\n"
             + active_clients_policy
         )
+        _cache_set(_SCHEMA_CACHE, cache_key, out)
+        return out
     if topic and topic.strip().lower() == "tables":
-        return (
+        out = (
             "TARGETING GUIDE (tables section):\n"
             + (targeting or "")
             + "\n\n---\nTables schema (column definitions):\n"
@@ -281,6 +317,8 @@ def get_schema(topic: Optional[str] = None) -> str:
             + "\n\n---\n"
             + active_clients_policy
         )
+        _cache_set(_SCHEMA_CACHE, cache_key, out)
+        return out
     full = "=== TABLES SCHEMA (column definitions) ===\n" + (schema_text or "(Not found.)")
     if schema_md:
         full += "\n\n=== SCHEMA REFERENCE (markdown) ===\n" + schema_md
@@ -289,6 +327,7 @@ def get_schema(topic: Optional[str] = None) -> str:
     full += "\n\n=== TARGETING GUIDE ===\n" + (targeting or "(Not found.)")
     full += "\n\n=== PRODUCT COLUMN REFERENCE ===\n" + (product or "(Not found.)")
     full += "\n\n" + active_clients_policy
+    _cache_set(_SCHEMA_CACHE, cache_key, full)
     return full
 
 
@@ -315,6 +354,10 @@ def get_distinct_values(table: str, column: str, where: Optional[str] = None) ->
         if ";" in w or "/*" in w or "*/" in w:
             return "Error: invalid WHERE clause (semicolon or comments not allowed)."
         where_clause = " WHERE " + w
+    cache_key = f"distinct::{full_table}::{col}::{(where or '').strip()}"
+    cached = _cache_get(_DISTINCT_CACHE, cache_key, DISTINCT_CACHE_TTL_SECONDS)
+    if cached:
+        return cached
     # Backtick table name if it contains a dash (e.g. lpg-lakehouse-prod...)
     tbl_ref = f"`{full_table}`" if "-" in full_table else full_table
     sql = f"SELECT DISTINCT {col} FROM {tbl_ref}{where_clause} ORDER BY 1 LIMIT {MAX_ROWS_DISTINCT}"
@@ -329,9 +372,13 @@ def get_distinct_values(table: str, column: str, where: Optional[str] = None) ->
         if not rows:
             return f"Query returned 0 rows.\nSQL used: {sql}"
         values = [str(r[0]) if r[0] is not None else "NULL" for r in rows]
-        return f"Distinct values ({len(values)}): " + ", ".join(values) + f"\n\nSQL used: {sql}"
+        out = f"Distinct values ({len(values)}): " + ", ".join(values) + f"\n\nSQL used: {sql}"
+        _cache_set(_DISTINCT_CACHE, cache_key, out)
+        return out
     except ImportError:
-        return f"BigQuery client not installed. Run this SQL to get distinct values:\n\n{sql}"
+        out = f"BigQuery client not installed. Run this SQL to get distinct values:\n\n{sql}"
+        _cache_set(_DISTINCT_CACHE, cache_key, out)
+        return out
     except Exception as e:
         return f"BigQuery error: {e}\n\nSQL you can run manually:\n{sql}"
 
@@ -496,7 +543,11 @@ def execute_read_only_query(
                 "sql": sql,
                 "csv": csv_str,
             }
-        summary = f"Rows returned: {len(rows)} (max {effective_cap}). Data:\n\n{csv_str}"
+        summary = (
+            f"Rows returned: {len(rows)} (max {effective_cap}).\n"
+            + _summarize_rows(columns, rows_tuples, sample_limit=15)
+        )
+        summary += f"\nCSV bytes: {len(csv_str.encode('utf-8'))}"
         if is_targeting_export:
             summary += (
                 "\n\nDisclaimer: Targeting export preview is capped at 5000 rows per run. "
@@ -525,9 +576,9 @@ def execute_final_query(
     has_write_keywords = any(
         k in upper for k in ("INSERT ", "UPDATE ", "DELETE ", "MERGE ", "DROP ", "CREATE ", "ALTER ", "TRUNCATE ")
     )
-    if not upper.startswith("SELECT") or has_write_keywords:
+    if not (upper.startswith("SELECT") or upper.startswith("WITH")) or has_write_keywords:
         return (
-            "Error: execute_final_query supports SELECT only. "
+            "Error: execute_final_query supports SELECT/CTE only. "
             "This app does not run CREATE/INSERT/UPDATE/DELETE statements."
         )
     is_targeting_export = _is_targeting_export_sql(sql)
