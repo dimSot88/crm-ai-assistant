@@ -1,0 +1,162 @@
+{
+  "active_client_contract": {
+    "definition": "active clients must be captured clients with SALES transactions in the requested period",
+    "required_filters": [
+      "TRX_TYPE = 'SALES'",
+      "TRX_CNT_CAPTURED = 'Captured'"
+    ],
+    "applies_to": [
+      "active_clients",
+      "ACS",
+      "ATV"
+    ],
+    "explanation_note": "ACS/ATV are computed on CRS of active clients only. Clients with returns-only behavior in the period are excluded from active base; therefore total CRS can differ from CRS_active_clients."
+  },
+  "product_columns": {
+    "segment": "PRD_SEGMENT_V2_D_FINAL",
+    "subsegment": "PRD_SUBSEGMENT_V2_D_FINAL",
+    "subsubsegment": "PRD_SUBSUBSEGMENT_D_FINAL_COMP",
+    "collection": "PRD_PGR_D_2",
+    "product_name_default": "PRD_SPGR_D_LVL2_WO_VOLUME",
+    "product_name_with_volume": "PRD_SPGR_D_LVL2_W_VOLUME",
+    "luxury_tier": "PRD_PGR_LUXURY"
+  },
+  "synonyms": {
+    "face cream": {
+      "column": "PRD_SUBSEGMENT_V2_D_FINAL",
+      "value": "Face Cream"
+    },
+    "face serum": {
+      "column": "PRD_SUBSEGMENT_V2_D_FINAL",
+      "value": "Face Serum"
+    },
+    "exfoliator": {
+      "column": "PRD_SUBSUBSEGMENT_D_FINAL_COMP",
+      "value": "Exfoliator"
+    },
+    "luxury collection": {
+      "column": "PRD_PGR_LUXURY",
+      "value": "Luxury Collection"
+    },
+    "service collection": {
+      "column": "PRD_PGR_LUXURY",
+      "value": "Service Collection"
+    },
+    "skin caviar": {
+      "column": "PRD_PGR_D_2",
+      "value": "Skin Caviar"
+    },
+    "samples": {
+      "column": "PRD_CATEGORY",
+      "values": [
+        "29",
+        "30"
+      ],
+      "operator": "IN"
+    },
+    "sample": {
+      "column": "PRD_CATEGORY",
+      "values": [
+        "29",
+        "30"
+      ],
+      "operator": "IN"
+    },
+    "replicas": {
+      "column": "PRD_CATEGORY",
+      "values": [
+        "29",
+        "30"
+      ],
+      "operator": "IN"
+    },
+    "replica": {
+      "column": "PRD_CATEGORY",
+      "values": [
+        "29",
+        "30"
+      ],
+      "operator": "IN"
+    }
+  },
+  "product_category_contracts": {
+    "samples_replicas": {
+      "column": "PRD_CATEGORY",
+      "allowed_values": [
+        "29",
+        "30"
+      ],
+      "description": "Samples/replicas are tracked under PRD_CATEGORY values 29 and 30."
+    }
+  },
+  "kpi_contracts": {
+    "RS": {
+      "formula": "SUM(TRX_SALES_AMOUNT_CHF)",
+      "must_not_force_sales_only": true,
+      "source_excerpt": "### 2.1 Retail Sales (RS)\n\nDefinition:\n\n- `RS = SUM(TRX_SALES_AMOUNT_CHF)`\n- Do not force `TRX_TYPE = 'SALES'` unless user explicitly requests SALES-only spend.\n- Returns must be able to reduce net sales.\n\nSQL contract:\n\n- Must contain `SUM(TRX_SALES_AMOUNT_CHF)`.\n- Must not hard-force `TRX_TYPE = 'SALES'` by default.\n"
+    },
+    "TRS": {
+      "formula": "SUM(TRX_SALES_AMOUNT_CHF)",
+      "required_filters": [
+        "TRX_TRANSACTIONAL_FLAG = 1"
+      ],
+      "must_not_force_sales_only": true,
+      "source_excerpt": "### 2.2 Tracked Retail Sales (TRS)\n\nDefinition:\n\n- `TRS = SUM(TRX_SALES_AMOUNT_CHF)` where `TRX_TRANSACTIONAL_FLAG = 1`.\n- Do not force `TRX_TYPE = 'SALES'` unless user explicitly requests it.\n\nSQL contract:\n\n- Must include `TRX_TRANSACTIONAL_FLAG = 1`.\n- Must not force SALES-only unless requested.\n"
+    },
+    "CRS": {
+      "formula": "SUM(TRX_SALES_AMOUNT_CHF)",
+      "required_filters": [
+        "TRX_CNT_CAPTURED = 'Captured'"
+      ],
+      "must_not_force_sales_only": true,
+      "source_excerpt": "### 2.3 Captured Retail Sales (CRS)\n\nDefinition:\n\n- `CRS = SUM(TRX_SALES_AMOUNT_CHF)` where `TRX_CNT_CAPTURED = 'Captured'`.\n- Do not force `TRX_TYPE = 'SALES'` unless user explicitly requests it.\n\nSQL contract:\n\n- Must include `TRX_CNT_CAPTURED = 'Captured'`.\n- Must not force SALES-only unless requested.\n"
+    },
+    "ACS": {
+      "formula": "captured_spend_active / active_clients_count",
+      "required_steps": [
+        "build_active_clients_from_sales",
+        "apply_captured_filter_for_numerator",
+        "scope_captured_numerator_to_active_clients"
+      ],
+      "required_active_client_filters": [
+        "TRX_TYPE = 'SALES'",
+        "TRX_CNT_CAPTURED = 'Captured'"
+      ],
+      "source_excerpt": "### 2.4 Average Client Spend (ACS)\n\nDefinition:\n\n- `ACS = CRS_of_active_clients / count_of_active_clients`\n- Active clients are clients with at least one `TRX_TYPE = 'SALES'` in the selected period.\n- Numerator is captured spend for that active-client set and must keep all transaction types (returns reduce spend).\n\nReference construction:\n\n1. Build `active_clients` as `DISTINCT CNT_ID` with `TRX_TYPE = 'SALES'` within period.\n2. Compute `captured_spend_active` from transactions of those active clients using `TRX_CNT_CAPTURED = 'Captured'` (no SALES-only restriction on numerator).\n3. `ACS = captured_spend_active / COUNT(DISTINCT active_clients.CNT_ID)`.\n\nSQL contract:\n\n- Must have SALES-only gate for active client set.\n- Must have captured filter for numerator.\n- Denominator must be `COUNT(DISTINCT CNT_ID)`.\n"
+    },
+    "ATV": {
+      "formula": "CRS_active_clients/COUNT(DISTINCT sales_transaction_key_active_clients)",
+      "transaction_key": "CONCAT(STR_POS_ID, '-', CAST(TRX_DATE AS STRING))",
+      "required_denominator_filter": "TRX_TYPE = 'SALES'",
+      "required_active_client_filters": [
+        "TRX_TYPE = 'SALES'",
+        "TRX_CNT_CAPTURED = 'Captured'"
+      ],
+      "required_steps": [
+        "build_active_clients_from_sales",
+        "scope_captured_numerator_to_active_clients"
+      ],
+      "source_excerpt": "### 2.5 Average Transaction Value (ATV)\n\nDefinition:\n\n- `ATV = SUM(TRX_SALES_AMOUNT_CHF) / COUNT(DISTINCT transaction_key)`\n- Numerator must keep all `TRX_TYPE`.\n- Denominator counts SALES transactions only.\n- `transaction_key = CONCAT(STR_POS_ID, '-', CAST(TRX_DATE AS STRING))` (or equivalent stable expression).\n\nSQL contract:\n\n- Must include transaction key based on POS and date.\n- Must restrict denominator to SALES.\n- Must not force SALES-only on numerator.\n"
+    }
+  },
+  "allowed_dimensions_by_intent": {
+    "ProductDiscovery": [
+      "collection",
+      "subsegment",
+      "product_name",
+      "luxury_tier"
+    ],
+    "Targeting": [
+      "campaign",
+      "target_group",
+      "region"
+    ],
+    "KPI": [
+      "region",
+      "store",
+      "month",
+      "week",
+      "day"
+    ]
+  }
+}

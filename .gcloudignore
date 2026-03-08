@@ -1,0 +1,17 @@
+.git
+.gitignore
+.pytest_cache
+__pycache__
+*.pyc
+*.pyo
+*.pyd
+.venv/
+venv/
+.env
+.streamlit/
+tool_traces.jsonl
+tests/
+assets/
+agent-traces/
+debug-*.log
+*.ipynb
